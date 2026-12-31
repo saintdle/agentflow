@@ -15,6 +15,7 @@ from agentflow import checkpoint
 
 SCHEMA = "agentflow.execution-policy@1"
 EXECUTION_ROLES = frozenset({"coding", "editing", "exploration"})
+# ponytail: derive expensive/selective model tiers from modelrouter policy metadata once provider cost tiers stabilize
 EXPENSIVE_MODELS = frozenset(
     {
         "gpt-6-sol",
@@ -141,6 +142,7 @@ def evaluate_launch(
     expensive_execution_children: int = 0,
     launch_cap: int | None = None,
     controller_selected_model: bool = False,
+    expensive_models: Iterable[str] | None = None,
 ) -> AdmissionReport:
     """Return a fail-closed launch admission decision.
 
@@ -196,7 +198,8 @@ def evaluate_launch(
             f"model {model!r} is selective and was not explicitly selected",
             "Persist selective_model=true with the exact launch route and rationale.",
         ))
-    if not controller_selected_model and model in EXPENSIVE_MODELS and role in EXECUTION_ROLES:
+    expensive_set = EXPENSIVE_MODELS if expensive_models is None else frozenset(expensive_models)
+    if not controller_selected_model and model in expensive_set and role in EXECUTION_ROLES:
         allowed_expensive = expensive_execution_children < policy.max_expensive_execution_children
         if not allowed_expensive:
             findings.append(AdmissionFinding(
@@ -225,16 +228,21 @@ def policy_from_root_metadata(
     return ExecutionPolicy.from_mapping({field: value[field] for field in POLICY_FIELDS})
 
 
-def summarize_attempts(sessions: Iterable[Mapping[str, Any]]) -> tuple[int, int, int]:
+def summarize_attempts(
+    sessions: Iterable[Mapping[str, Any]],
+    *,
+    expensive_models: Iterable[str] | None = None,
+) -> tuple[int, int, int]:
     """Return total attempts, active workers, and expensive execution children."""
 
+    expensive_set = EXPENSIVE_MODELS if expensive_models is None else frozenset(expensive_models)
     total = active = expensive = 0
     active_states = {"launching", "launched", "identity_pending", "running"}
     for record in sessions:
         total += attempt_count(record)
         if str(record.get("status") or "") in active_states:
             active += 1
-        if str(record.get("model") or "") in EXPENSIVE_MODELS and str(record.get("role") or "") in EXECUTION_ROLES:
+        if str(record.get("model") or "") in expensive_set and str(record.get("role") or "") in EXECUTION_ROLES:
             expensive += 1
     return total, active, expensive
 

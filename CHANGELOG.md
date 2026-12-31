@@ -6,6 +6,42 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.0.14] - 2026-12-31
+
+### Added
+
+- Add a read-only `agentflow status [path]` command summarizing Git, config,
+  Beads workspace status, active controllers, and readiness checks.
+- Support optional project-level `"check"` commands in `.agentflow/config.json`
+  and `.agentflow/config.local.json`, alongside repo-agnostic readiness
+  detection for Python, Node, Go, Rust, Make, Just, and GitHub Actions.
+- Add `claude-sonnet-5.6` and `claude-opus-5.6` routes for GitHub Copilot CLI
+  in `policies/models-v2.json`.
+- Add tracked-only scanning and AST circular-import verification across
+  `src/agentflow/` in `scripts/validate.py`.
+
+### Changed
+
+- Modularize the monolithic `src/agentflow/cli.py` into 14 acyclic modules
+  under `src/agentflow/commands/` behind a compatibility facade.
+- Centralize atomic writes, cross-platform `0600` file locking, TOML loading,
+  and UTC helpers in `src/agentflow/_fs.py` and unify secret scanning in
+  `src/agentflow/privacy.py`.
+- Remove unused experimental subsystems (`codex` app-server prototype and
+  `[codex]` extra, `prose` editor lane, macOS-only `isolation` wrapper, `wait`
+  helper, and unused adapter registry) and move git-history scanning to
+  `scripts/ci/publication.py` using streaming `git cat-file --batch`.
+
+### Fixed
+
+- Check symlink confinement before resolving paths in `provider_argv.py`.
+- Handle naive ISO timestamps during receipt pruning in `memory_runtime.py`.
+- Use word-bounded worker-approver detection in `search.py`.
+- Restore `SIGTTOU` and make timeout cleanup signal-safe in `execution_limits.py`.
+- Fix directory descriptor lifetime and index matching in `assets.py`, default
+  archive paths and Windows `os.getuid` handling in `history.py`, sentinel
+  budget checks in `memory.py`, and deadline sleep clamping in `ci.py`.
+
 ## [0.0.13] - 2026-11-19
 
 ### Changed
@@ -453,7 +489,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Hardened-isolation documentation accurately describes its protected-root
   read denylist rather than a global read allowlist.
 
-[Unreleased]: https://github.com/saintdle/agentflow/compare/v0.0.13...HEAD
+[Unreleased]: https://github.com/saintdle/agentflow/compare/v0.0.14...HEAD
+[0.0.14]: https://github.com/saintdle/agentflow/compare/v0.0.13...v0.0.14
 [0.0.13]: https://github.com/saintdle/agentflow/compare/v0.0.12...v0.0.13
 [0.0.12]: https://github.com/saintdle/agentflow/compare/v0.0.11...v0.0.12
 [0.0.11]: https://github.com/saintdle/agentflow/compare/v0.0.10...v0.0.11

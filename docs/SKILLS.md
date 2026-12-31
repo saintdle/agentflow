@@ -87,9 +87,8 @@ Treat third-party skills as executable supply-chain inputs:
 - pin an immutable revision;
 - record licence and provenance;
 - use Agentflow's asset lock and verification commands;
-- use the separate synchronous `agentflow isolation launch` path for untrusted
-  execution where supported; persistent provider sessions are not confined in
-  `0.0.13`.
+- run genuinely untrusted skills inside a dedicated container or VM; persistent
+  provider sessions are not OS-sandboxed in `0.0.14`.
 
 Synchronization does not grant a skill controller credentials, provider
 credentials, or permission to bypass handoff preflight.

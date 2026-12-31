@@ -56,32 +56,38 @@ def iter_asset_files(root: Path) -> list[Path]:
     """
     files: list[Path] = []
     root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    stack: list[tuple[Path, int]] = [(root, root_fd)]
     try:
-        stack = [(root, root_fd)]
-        visited_fds = {root_fd}
         while stack:
             current_path, current_fd = stack.pop()
-            with os.scandir(current_fd) as entries:
-                for entry in entries:
-                    entry_path = current_path / entry.name
-                    if entry.is_symlink():
-                        raise AssetError(f"refusing symlink inside asset root: {entry_path}")
-                    if entry.is_dir(follow_symlinks=False):
-                        # Open directory with O_NOFOLLOW | O_DIRECTORY
-                        try:
-                            dir_fd = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=current_fd)
-                        except (OSError, FileNotFoundError) as exc:
-                            raise AssetError(f"cannot open directory inside asset root: {entry_path}") from exc
-                        stack.append((entry_path, dir_fd))
-                        visited_fds.add(dir_fd)
-                    elif entry.is_file(follow_symlinks=False):
-                        files.append(entry_path)
-                    else:
-                        raise AssetError(
-                            f"refusing non-regular file inside asset root: {entry_path}"
-                        )
+            try:
+                with os.scandir(current_fd) as entries:
+                    for entry in entries:
+                        entry_path = current_path / entry.name
+                        if entry.is_symlink():
+                            raise AssetError(f"refusing symlink inside asset root: {entry_path}")
+                        if entry.is_dir(follow_symlinks=False):
+                            try:
+                                dir_fd = os.open(
+                                    entry.name,
+                                    os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                    dir_fd=current_fd,
+                                )
+                            except (OSError, FileNotFoundError) as exc:
+                                raise AssetError(
+                                    f"cannot open directory inside asset root: {entry_path}"
+                                ) from exc
+                            stack.append((entry_path, dir_fd))
+                        elif entry.is_file(follow_symlinks=False):
+                            files.append(entry_path)
+                        else:
+                            raise AssetError(
+                                f"refusing non-regular file inside asset root: {entry_path}"
+                            )
+            finally:
+                os.close(current_fd)
     finally:
-        for fd in visited_fds:
+        for _, fd in stack:
             try:
                 os.close(fd)
             except OSError:
@@ -114,13 +120,15 @@ def validate_entrypoint(root: Path, entrypoint: str) -> Path:
         parts = list(candidate.parts)
 
         # Navigate directories
-        for part in parts[:-1]:
+        for idx, part in enumerate(parts[:-1]):
             try:
                 dir_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=current_fd)
                 temp_fds.append(dir_fd)
                 current_fd = dir_fd
             except OSError as exc:
-                raise AssetError(f"entrypoint path component is invalid or a symlink: {root / '/'.join(parts[:parts.index(part)+1])}") from exc
+                raise AssetError(
+                    f"entrypoint path component is invalid or a symlink: {root / '/'.join(parts[:idx + 1])}"
+                ) from exc
 
         # Open and verify the final file with O_NOFOLLOW
         try:

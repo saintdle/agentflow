@@ -35,7 +35,6 @@ class ModelRouterTests(unittest.TestCase):
             provider="codex", model="new-model", role="review", effort="medium",
         ).ok)
         self.assertFalse(router.validate_route(provider="codex", model="", role="review").ok)
-        self.assertIsNone(project_config.prose_editor(project_config.default_data()))
 
     def test_router_preserves_non_model_execution_limits(self):
         report = execution.evaluate_launch(
@@ -106,6 +105,5 @@ class ModelRouterTests(unittest.TestCase):
                     root=str(root), local=False, apply=False,
                 )), 0)
             preview = json.loads(output.getvalue())
-            self.assertIn('"editor": null', preview["diff"])
-            self.assertIn("implicit legacy prose editor", preview["notice"])
+            self.assertIn('"modelrouter"', preview["diff"])
             self.assertEqual(project_config.load(root), data)

@@ -20,7 +20,7 @@ from agentflow import preflight
 
 class PackagingConfigTests(unittest.TestCase):
     def test_version_and_resources_are_distribution_owned(self) -> None:
-        self.assertEqual(__version__, "0.0.13")
+        self.assertEqual(__version__, "0.0.14")
         self.assertEqual(
             model_policy.DEFAULT_POLICY_PATH,
             resources.item("policies", "models-v2.json"),
@@ -102,7 +102,6 @@ class PackagingConfigTests(unittest.TestCase):
             self.assertEqual(cli.init_project(argparse.Namespace(path=str(root), beads=False)), 0)
             data = project_config.load(root)
             self.assertEqual(data["schema"], project_config.SCHEMA)
-            self.assertIsNone(data["prose"]["editor"])
             self.assertTrue(model_policy.parse_router(data["modelrouter"]).controller_selected)
             self.assertNotIn("model_policy", data)
             ignored = (root / ".gitignore").read_text(encoding="utf-8")
@@ -149,13 +148,11 @@ class PackagingConfigTests(unittest.TestCase):
             shared["skills"] = [{"name": "layered", "path": "skills/shared", "providers": ["codex"]}]
             local = project_config.default_local_data()
             local["model_policy"] = ".agentflow/local-policy.json"
-            local["prose"] = {"editor": None}
             local["skills"] = [{"name": "layered", "path": "skills/local", "providers": ["claude"]}]
             project_config.write_layer(root, shared, local=False)
             project_config.write_layer(root, local, local=True)
             merged = project_config.load(root)
             self.assertEqual(merged["model_policy"], ".agentflow/local-policy.json")
-            self.assertIsNone(project_config.prose_editor(merged))
             self.assertEqual(merged["skills"], local["skills"])
             self.assertEqual(project_config.skill_origins(root), {"layered": "local"})
 

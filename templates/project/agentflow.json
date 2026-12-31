@@ -5,9 +5,6 @@
     "mode": "controller-selected",
     "routes": []
   },
-  "prose": {
-    "editor": null
-  },
   "execution": {
     "controller_only": true,
     "max_parallel_workers": 3,

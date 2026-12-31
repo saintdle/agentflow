@@ -13,7 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from agentflow import checkpoint, cli, readiness, wait, worktree
+from agentflow import checkpoint, cli, readiness, worktree
 
 
 class CheckpointTests(unittest.TestCase):
@@ -101,60 +101,6 @@ class CheckpointTests(unittest.TestCase):
         data["changed_files"] = ["src/\x7fa.py"]
         with self.assertRaises(checkpoint.CheckpointError):
             checkpoint.build_checkpoint(data)
-
-
-class WaitTests(unittest.TestCase):
-    def _contract(self, **kw) -> wait.WaitContract:
-        base = dict(progress_event="PROGRESS", success_predicate="DONE",
-                    failure_predicate="FATAL", max_silent_interval=10.0,
-                    deadline=100.0, cleanup_owner="writer", poll_interval=1.0)
-        base.update(kw)
-        return wait.WaitContract(**base)
-
-    def _clock(self, times):
-        it = iter(times)
-        return lambda: next(it)
-
-    def test_success(self) -> None:
-        outputs = iter(["", "PROGRESS", "DONE"])
-        outcome = wait.run_wait(self._contract(), lambda: next(outputs),
-                                now=self._clock([0, 0, 1, 1, 2, 2, 2]), sleep=lambda s: None)
-        self.assertEqual(outcome.status, "success")
-
-    def test_failure_reports_cleanup(self) -> None:
-        outputs = iter(["", "FATAL"])
-        outcome = wait.run_wait(self._contract(), lambda: next(outputs),
-                                now=self._clock([0, 0, 1, 1, 1]), sleep=lambda s: None)
-        self.assertEqual(outcome.status, "failure")
-        self.assertEqual(outcome.cleanup_owner, "writer")
-
-    def test_stale_records_last_predicate(self) -> None:
-        outcome = wait.run_wait(self._contract(), lambda: "",
-                                now=self._clock([0, 0, 5, 20]), sleep=lambda s: None)
-        self.assertEqual(outcome.status, "stale")
-        self.assertEqual(outcome.cleanup_owner, "writer")
-
-    def test_deadline(self) -> None:
-        outcome = wait.run_wait(self._contract(max_silent_interval=100.0), lambda: "",
-                                now=self._clock([0, 0, 50, 101]), sleep=lambda s: None)
-        self.assertEqual(outcome.status, "deadline")
-
-    def test_invalid_contract(self) -> None:
-        with self.assertRaises(wait.WaitError):
-            self._contract(cleanup_owner="")
-
-    def test_invalid_regex(self) -> None:
-        with self.assertRaises(wait.WaitError):
-            self._contract(success_predicate="[invalid")
-        with self.assertRaises(wait.WaitError):
-            self._contract(failure_predicate="(?P<bad")
-
-    def test_metacharacter_regex(self) -> None:
-        outputs = iter(["test.", "test.success"])
-        outcome = wait.run_wait(self._contract(success_predicate=r"test\.success"),
-                                lambda: next(outputs),
-                                now=self._clock([0, 0, 1, 1, 1]), sleep=lambda s: None)
-        self.assertEqual(outcome.status, "success")
 
 
 def _git(root: Path, *args: str) -> None:
@@ -254,6 +200,45 @@ class ReadinessTests(unittest.TestCase):
             (root / "docs").mkdir()
             report = readiness.assess(root)
             self.assertTrue(report["ready"], report["findings"])
+
+    def test_ready_repo_supports_non_python_and_configured_check(self) -> None:
+        from agentflow import guidance
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "AGENTS.md").write_text("Run npm test as check.\n", encoding="utf-8")
+            (root / "package.json").write_text(
+                '{"name": "demo", "scripts": {"test": "node --test"}}\n', encoding="utf-8"
+            )
+            (root / "src").mkdir()
+            (root / "src/app.test.ts").write_text("test('ok', () => {})\n", encoding="utf-8")
+            (root / ".agents/skills").mkdir(parents=True)
+            (root / "docs").mkdir()
+            from agentflow import project_config
+            cfg = project_config.default_data()
+            cfg["check"] = "npm run ci"
+            (root / ".agentflow").mkdir()
+            (root / ".agentflow/config.json").write_text(
+                json.dumps(cfg) + "\n",
+                encoding="utf-8",
+            )
+            report = readiness.assess(root)
+            self.assertTrue(report["ready"], report["findings"])
+            plan = guidance.verification_plan(root)
+            commands = [item["command"] for item in plan["checks"]]
+            self.assertIn("npm run ci", commands)
+            self.assertIn("npm test", commands)
+
+    def test_status_cli_plain_and_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                self.assertEqual(cli.main(["status", "--root", tmp, "--json"]), 0)
+            payload = json.loads(stdout.getvalue())
+            self.assertEqual(payload["schema"], "agentflow.status@1")
+            self.assertIn("readiness", payload)
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                self.assertEqual(cli.main(["status", "--root", tmp]), 0)
+            self.assertIn("Agentflow status for", stdout.getvalue())
 
 
 class CliWiringTests(unittest.TestCase):

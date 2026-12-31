@@ -94,25 +94,27 @@ def supervise(deadline_epoch: float, argv: Sequence[str]) -> int:
             pass
 
     previous_handlers: dict[int, Any] = {}
+    received_signal: list[int] = []
 
     def stop_child(signum: int, _frame: Any) -> None:
-        terminate_group()
+        # Keep the signal handler minimal; cleanup runs in the main wait loop.
+        if not received_signal:
+            received_signal.append(signum)
         try:
-            child.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            terminate_group()
-            child.wait()
-        raise SystemExit(128 + signum)
+            os.killpg(child.pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            pass
 
     for caught in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         previous_handlers[caught] = signal.signal(caught, stop_child)
     terminal_fd: int | None = None
     previous_foreground = 0
+    previous_sigttou: Any = None
     try:
         try:
             terminal_fd = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
             previous_foreground = os.tcgetpgrp(terminal_fd)
-            signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+            previous_sigttou = signal.signal(signal.SIGTTOU, signal.SIG_IGN)
             os.tcsetpgrp(terminal_fd, child.pid)
             # An interactive provider can be stopped by SIGTTIN if it reads
             # before this handoff completes. Resume it after foregrounding.
@@ -131,6 +133,10 @@ def supervise(deadline_epoch: float, argv: Sequence[str]) -> int:
         }
         waitid = getattr(os, "waitid", None)
         while time.monotonic() < deadline:
+            if received_signal:
+                terminate_group()
+                child.wait()
+                return 128 + received_signal[0]
             if waitid is not None:
                 status = waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
                 exited = status is not None and status.si_pid == child.pid and status.si_code in exited_codes
@@ -146,7 +152,7 @@ def supervise(deadline_epoch: float, argv: Sequence[str]) -> int:
             time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
         terminate_group()
         child.wait()
-        return 124
+        return 128 + received_signal[0] if received_signal else 124
     finally:
         if terminal_fd is not None:
             try:
@@ -154,6 +160,8 @@ def supervise(deadline_epoch: float, argv: Sequence[str]) -> int:
             except OSError:
                 pass
             os.close(terminal_fd)
+        if previous_sigttou is not None:
+            signal.signal(signal.SIGTTOU, previous_sigttou)
         for caught, handler in previous_handlers.items():
             signal.signal(caught, handler)
 

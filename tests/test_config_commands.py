@@ -74,13 +74,13 @@ class ConfigCommandTests(unittest.TestCase):
 
     def test_codex_worker_timeout_is_bounded_and_local_layer_merges_transport(self) -> None:
         shared = project_config.default_data()
-        shared["codex"] = {"transport": "app-server", "worker_timeout_seconds": 900}
+        shared["codex"] = {"transport": "herdr", "worker_timeout_seconds": 900}
         _write_config(self.root, shared)
         local = project_config.default_local_data()
         local["codex"] = {"worker_timeout_seconds": 180}
         _write_config(self.root, local, local=True)
         effective = project_config.load(self.root)
-        self.assertEqual(project_config.codex_transport(effective), "app-server")
+        self.assertEqual(project_config.codex_transport(effective), "herdr")
         self.assertEqual(project_config.codex_worker_timeout_seconds(effective), 180)
         for invalid in (0, 86401, True, 1.5, "180"):
             candidate = project_config.default_data()

@@ -70,6 +70,22 @@ class SearchGovernanceTests(unittest.TestCase):
             approved = index.approve("audit", approval_by="human:alice", approval_ref="review-4", approved_at="2026-09-22T00:00:00+00:00")
             self.assertEqual((approved.approval_by, approved.approval_ref), ("human:alice", "review-4"))
 
+    def test_approver_validation_allows_coworker_but_blocks_worker_roles(self) -> None:
+        with KnowledgeIndex() as index:
+            index.add(self.doc("cw"))
+            approved = index.approve(
+                "cw", approval_by="human:coworker", approval_ref="review-5",
+                approved_at="2026-09-22T00:00:00+00:00",
+            )
+            self.assertEqual(approved.approval_by, "human:coworker")
+            index.add(self.doc("wk"))
+            for rejected in ("human:worker", "controller:worker-1", "controller:agentflow-worker"):
+                with self.assertRaises(SearchError):
+                    index.approve(
+                        "wk", approval_by=rejected, approval_ref="review-6",
+                        approved_at="2026-09-22T00:00:00+00:00",
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

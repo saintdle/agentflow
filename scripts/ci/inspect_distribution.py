@@ -20,7 +20,6 @@ REQUIRED_WHEEL_FILES = {
     "agentflow/context_budget.py",
     "agentflow/execution.py",
     "agentflow/guidance.py",
-    "agentflow/publication.py",
     "agentflow/reconciliation.py",
     "agentflow/resources/agents/claude/agentflow-controller.md",
     "agentflow/resources/agents/claude/agentflow-explorer.md",
@@ -179,7 +178,7 @@ def inspect(dist: Path, expected_version: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("dist", type=Path)
-    parser.add_argument("--expected-version", default="0.0.13")
+    parser.add_argument("--expected-version", default="0.0.14")
     args = parser.parse_args()
     try:
         inspect(args.dist, args.expected_version)

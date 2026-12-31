@@ -115,6 +115,9 @@ def _render(item: RecallItem) -> str:
     )
 
 
+_UNSET: Any = object()
+
+
 def find_first(
     index: KnowledgeIndex,
     query: str,
@@ -124,9 +127,9 @@ def find_first(
     allowed_scopes: str | Sequence[str] | None = None,
     scope_id: str = "",
     min_authority: int = 0,
-    max_items: int = 5,
+    max_items: Any = _UNSET,
     item_budget: int | None = None,
-    max_chars: int = 2_000,
+    max_chars: Any = _UNSET,
     character_budget: int | None = None,
     max_age_days: float | None = 30,
     max_summary_chars: int = 480,
@@ -153,13 +156,17 @@ def find_first(
         raise SearchError("scope and scopes disagree")
     selected_scope = scope if scope is not None else scopes
     if item_budget is not None:
-        if max_items != 5 and max_items != item_budget:
+        if max_items is not _UNSET and max_items != item_budget:
             raise SearchError("max_items and item_budget disagree")
         max_items = item_budget
+    elif max_items is _UNSET:
+        max_items = 5
     if character_budget is not None:
-        if max_chars != 2_000 and max_chars != character_budget:
+        if max_chars is not _UNSET and max_chars != character_budget:
             raise SearchError("max_chars and character_budget disagree")
         max_chars = character_budget
+    elif max_chars is _UNSET:
+        max_chars = 2_000
     if max_items < 1 or max_items > 100:
         raise SearchError("item budget must be between 1 and 100")
     if max_chars < 1 or max_chars > 100_000:

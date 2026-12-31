@@ -4552,7 +4552,6 @@ class PreidentityRecoveryCommandTests(unittest.TestCase):
                      mock.patch.object(cli, "_herdr_session_record", side_effect=session_record), \
                      mock.patch.object(cli, "_resolve_pending_identity"), \
                      mock.patch.object(cli, "_codex_trust_attention", return_value=None), \
-                     mock.patch.object(cli, "_collect_codex_app_server_result"), \
                      mock.patch.object(cli, "_ingest_submitted_result", side_effect=lambda *_a, **_k:
                                        cli._SubmissionIngestion(
                                            "consumed" if sibling_finished["value"] else "pending")), \
@@ -7831,51 +7830,6 @@ class ControllerRunTests(unittest.TestCase):
                     "execution_limits.py",
                 )
 
-    def test_codex_app_server_guard_returns_durable_task_block_without_starting_worker(self) -> None:
-        """A permission guard is a typed launch failure, not a controller crash."""
-        with tempfile.TemporaryDirectory() as temp:
-            fixture = ValidLaunch(
-                Path(temp).resolve(), provider="codex", model="gpt-6-luna", seed_lease=False,
-            )
-            fixture.task_issue["metadata"]["agentflow"]["launch"]["transport"] = "app-server"
-            fixture.task_issue["metadata"]["agentflow"]["tool_profile"] = "shell-readonly"
-            args = _controller_args(fixture.root, workflow_root=fixture.workflow_root)
-            spawned: list[object] = []
-            real_popen = subprocess.Popen
-
-            def record_popen(command, *argv, **kwargs):
-                spawned.append(command)
-                return real_popen(command, *argv, **kwargs)
-
-            with mock.patch.object(cli.beads_backend, "get_issue", side_effect=fixture.get_issue), \
-                 mock.patch.object(cli.beads_backend, "root_descendants", return_value=[fixture.task_issue]), \
-                 mock.patch.object(cli.beads_backend, "verify_task_ancestry_and_ownership", return_value=None), \
-                 mock.patch.object(cli.beads_backend, "claim_ready", return_value=fixture.task_issue), \
-                 mock.patch.object(cli.beads_backend, "update_agentflow_metadata"), \
-                 mock.patch.object(cli, "_provider_command", side_effect=fixture.provider_command), \
-                 mock.patch.object(cli.codex_app_server_backend, "_sdk_modules", side_effect=AssertionError("SDK must not initialize")) as sdk, \
-                 mock.patch.object(cli.beads_backend, "add_comment"), \
-                 mock.patch.object(subprocess, "Popen", side_effect=record_popen):
-                payload = _run_controller_json(cli.controller_resume, args)
-
-            self.assertTrue(payload["ok"], payload)
-            self.assertEqual(payload["stop_reason"], "TASK_BLOCKED")
-            self.assertEqual(payload["result"]["state"], "blocked")
-            controller, _ = cli._controller_instance(args)
-            self.assertEqual(controller._load_checkpoint()["state"], "blocked")
-            sdk.assert_not_called()
-            self.assertFalse(any(
-                (
-                    Path(str(command[0])).name.lower() in {"codex", "codex.exe"}
-                    or "app-server" in {str(argument).lower() for argument in command[1:]}
-                )
-                for command in spawned if isinstance(command, (list, tuple)) and command
-            ), spawned)
-            sessions_path = fixture.root / ".agentflow/herdr/sessions.json"
-            if sessions_path.exists():
-                sessions = json.loads(sessions_path.read_text(encoding="utf-8"))
-                self.assertNotIn("task-1", sessions.get("sessions", {}))
-
     def test_supervisor_restart_keeps_lease_and_does_not_relaunch_live_herdr_task(self) -> None:
         """A separate-terminal restart uses the protected proof to keep the
         exact lease and reconciles the durable Herdr session instead of
@@ -9616,33 +9570,6 @@ class ControllerDocumentationTests(unittest.TestCase):
         self.assertEqual(args.resume_key_file, "")
 
 
-class IsolationCliTests(unittest.TestCase):
-    def test_isolation_probe_fails_closed_when_unsupported(self) -> None:
-        with mock.patch.object(cli.isolation_backend, "platform_supported", return_value=False), mock.patch(
-            "sys.stdout", new_callable=io.StringIO
-        ) as stdout:
-            result = cli.isolation_probe(argparse.Namespace(read=[], write=[], allow_network=False))
-        self.assertEqual(result, 2)
-        report = json.loads(stdout.getvalue())
-        self.assertFalse(report["supported"])
-        self.assertFalse(report["ok"])
-
-    def test_isolation_launch_refuses_unsupported_platform(self) -> None:
-        with mock.patch.object(cli.isolation_backend, "platform_supported", return_value=False):
-            result = cli.isolation_launch(
-                argparse.Namespace(
-                    read=[], write=[], allow_network=False, timeout=5.0, cwd="", argv=["/bin/echo", "hi"]
-                )
-            )
-        self.assertEqual(result, 2)
-
-    def test_isolation_launch_requires_a_command(self) -> None:
-        result = cli.isolation_launch(
-            argparse.Namespace(read=[], write=[], allow_network=False, timeout=5.0, cwd="", argv=[])
-        )
-        self.assertEqual(result, 2)
-
-
 class AssetsCliTests(unittest.TestCase):
     def test_lock_verify_install_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -9792,48 +9719,6 @@ class HandoffPreflightAssetAndIsolationGateTests(unittest.TestCase):
                 0,
             )
             with mock.patch.object(cli, "_provider_command", return_value="/usr/bin/true"):
-                result = cli.handoff_preflight(
-                    argparse.Namespace(file=str(output), cwd=str(root), require_matrix=False)
-                )
-            self.assertEqual(result, 0)
-
-    def test_preflight_blocks_when_hardened_isolation_is_unavailable(self) -> None:
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            context = root / "context.md"
-            context.write_text("context\n", encoding="utf-8")
-            output = root / "handoff.md"
-            self.assertEqual(
-                cli.handoff_create(
-                    self._handoff_args(root, output, context, isolation_profile="hardened")
-                ),
-                0,
-            )
-            with mock.patch.object(cli, "_provider_command", return_value="/usr/bin/true"), mock.patch.object(
-                cli.isolation_backend, "probe", return_value={"supported": False, "ok": False, "controls": {}}
-            ):
-                result = cli.handoff_preflight(
-                    argparse.Namespace(file=str(output), cwd=str(root), require_matrix=False)
-                )
-            self.assertEqual(result, 2)
-
-    def test_preflight_passes_when_hardened_isolation_probe_is_healthy(self) -> None:
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            context = root / "context.md"
-            context.write_text("context\n", encoding="utf-8")
-            output = root / "handoff.md"
-            self.assertEqual(
-                cli.handoff_create(
-                    self._handoff_args(root, output, context, isolation_profile="hardened")
-                ),
-                0,
-            )
-            with mock.patch.object(cli, "_provider_command", return_value="/usr/bin/true"), mock.patch.object(
-                cli.isolation_backend,
-                "probe",
-                return_value={"supported": True, "ok": True, "controls": {"network_denied": "pass"}},
-            ):
                 result = cli.handoff_preflight(
                     argparse.Namespace(file=str(output), cwd=str(root), require_matrix=False)
                 )

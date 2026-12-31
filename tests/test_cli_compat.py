@@ -53,3 +53,29 @@ class CliCompatibilityTests(unittest.TestCase):
                                return_value=subprocess.CompletedProcess([], 2, stdout="")):
             with self.assertRaises(cli_compat.CliCompatibilityError):
                 cli_compat.probe_provider("codex", "codex")
+
+
+class StatusCommandTests(unittest.TestCase):
+    def test_status_reports_initialized_beads_workspace_and_accepts_positional_or_cwd(self):
+        import io
+        import tempfile
+        from agentflow import beads, cli
+
+        with tempfile.TemporaryDirectory() as temp:
+            where_payload = {
+                "path": str(Path(temp) / ".beads"),
+                "database_path": str(Path(temp) / ".beads/embeddeddolt"),
+                "prefix": "demo",
+            }
+            with (
+                mock.patch.object(beads, "executable", return_value="/usr/bin/bd"),
+                mock.patch.object(beads, "workspace", return_value=where_payload),
+            ):
+                for argv in (["status", temp, "--json"], ["status", "--cwd", temp, "--json"]):
+                    with self.subTest(argv=argv), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                        rc = cli.main(argv)
+                        self.assertEqual(rc, 0)
+                        payload = json.loads(out.getvalue())
+                        self.assertTrue(payload["beads"]["initialized"])
+                        self.assertEqual(payload["beads"]["prefix"], "demo")
+                        self.assertEqual(payload["beads"]["mode"], "embedded")

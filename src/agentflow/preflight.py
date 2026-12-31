@@ -10,12 +10,13 @@ Design:
 from __future__ import annotations
 
 import dataclasses
-import datetime as dt
 import hashlib
 import json
 import shutil
 from pathlib import Path
 from typing import Any, Sequence
+
+from agentflow import _fs, readiness
 
 BLOCKER = "blocker"
 WARNING = "warning"
@@ -97,11 +98,9 @@ class LaunchSpec:
             raise PreflightError("boundary must not be empty")
         if not self.model:
             raise PreflightError("model must not be empty")
-        if self.provider_transport not in {"herdr", "app-server"}:
-            raise PreflightError("provider_transport must be 'herdr' or 'app-server'")
-        if self.provider_transport == "app-server" and self.provider != "codex":
-            raise PreflightError("app-server transport is supported only for Codex")
-        if not self.session_id and self.provider_transport != "app-server":
+        if self.provider_transport != "herdr":
+            raise PreflightError("provider_transport must be 'herdr'")
+        if not self.session_id:
             raise PreflightError("session_id must not be empty")
 
 
@@ -136,21 +135,7 @@ def report_digest(report: PreflightReport) -> str:
 
 
 def _utcnow() -> str:
-    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-
-
-def _first_present(root: Path, candidates: tuple[str, ...]) -> str | None:
-    for candidate in candidates:
-        if (root / candidate).exists():
-            return candidate
-    return None
-
-
-def _has_tests(root: Path) -> bool:
-    tests_dir = root / "tests"
-    if tests_dir.is_dir():
-        return any(tests_dir.glob("test_*.py")) or any(tests_dir.rglob("*_test.py"))
-    return bool(list(root.glob("test_*.py")))
+    return _fs.utc_now_iso()
 
 
 def take_snapshot(
@@ -161,12 +146,12 @@ def take_snapshot(
 ) -> RootSnapshot:
     """Return an immutable point-in-time snapshot of *root*. Performs zero writes."""
     root = root.resolve()
-    instructions = _first_present(
+    instructions = readiness.first_present(
         root, ("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md")
     )
-    has_checks = (root / "scripts/validate.py").exists() or (root / "Makefile").exists()
-    has_tests = _has_tests(root)
-    has_skills = (root / ".agents/skills").is_dir() or (root / ".claude/skills").is_dir()
+    has_checks = readiness.has_deterministic_checks(root)
+    has_tests = readiness.has_tests(root)
+    has_skills = readiness.has_domain_skills(root)
     tool_avail: list[tuple[str, bool]] = [
         (tool, shutil.which(tool) is not None) for tool in tools
     ]
@@ -303,7 +288,7 @@ def _filesystem_findings(spec: LaunchSpec, snapshot: RootSnapshot) -> list[Prefl
         ))
 
     # session
-    if not spec.session_id.strip() and spec.provider_transport != "app-server":
+    if not spec.session_id.strip():
         findings.append(PreflightFinding(
             "session-empty", BLOCKER, "session",
             "session_id is empty",
@@ -462,12 +447,6 @@ def check_launch(spec: LaunchSpec, snapshot: RootSnapshot, *, policy: Any = None
                 "authenticated launch has no named Herdr session binding",
                 "Bind the provider launch to a named Herdr session before launching.",
             ))
-    elif spec.herdr_session or spec.herdr_protocol:
-        findings.append(PreflightFinding(
-            "herdr-identity-for-other-transport", BLOCKER, "transport",
-            "app-server preflight must not claim Herdr pane or protocol evidence",
-            "Use the typed app-server transport fields and persist its SDK thread identity after launch.",
-        ))
     if spec.external and not spec.authenticated_confinement:
         findings.append(PreflightFinding(
             "external-confinement-unavailable", BLOCKER, "confinement",

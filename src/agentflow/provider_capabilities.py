@@ -30,11 +30,9 @@ class ProviderCapability:
     native_subagents: CapabilityState
     direct_cli: CapabilityState
     persistent_herdr: CapabilityState
-    persistent_app_server: CapabilityState = CapabilityState.DISABLED
     controller_observed_return: CapabilityState = CapabilityState.DISABLED
     herdr_minimum_version: str | None = None
     herdr_note: str = ""
-    app_server_note: str = ""
     observed_return_note: str = ""
 
     def lane_state(self, lane: str) -> CapabilityState:
@@ -46,7 +44,6 @@ class ProviderCapability:
             "native": "native_subagents",
             "direct-cli": "direct_cli",
             "persistent-herdr": "persistent_herdr",
-            "persistent-app-server": "persistent_app_server",
             "controller-observed-return": "controller_observed_return",
         }
         field = field_by_lane.get(lane)
@@ -69,16 +66,9 @@ _CAPABILITIES = (
         native_subagents=CapabilityState.SUPPORTED,
         direct_cli=CapabilityState.SUPPORTED,
         persistent_herdr=CapabilityState.SUPPORTED,
-        persistent_app_server=CapabilityState.CONDITIONAL,
         controller_observed_return=CapabilityState.CONDITIONAL,
         observed_return_note=_OBSERVED_RETURN_NOTE,
         herdr_note="Install and verify the Codex Herdr integration before dispatch.",
-        app_server_note=(
-            "Optional openai-codex 0.170.0 extra; only shell-readonly handoffs, pinned to "
-            "read-only sandbox and never approval with network and native subdelegation off. "
-            "Thread/model evidence is cooperative local protocol provenance, not attestation. "
-            "Herdr remains the default; sterile/restricted launches are unsupported."
-        ),
     ),
     ProviderCapability(
         provider="claude",
@@ -86,7 +76,6 @@ _CAPABILITIES = (
         native_subagents=CapabilityState.SUPPORTED,
         direct_cli=CapabilityState.SUPPORTED,
         persistent_herdr=CapabilityState.CONDITIONAL,
-        persistent_app_server=CapabilityState.DISABLED,
         controller_observed_return=CapabilityState.CONDITIONAL,
         observed_return_note=_OBSERVED_RETURN_NOTE,
         herdr_minimum_version="2.1.251",
@@ -101,7 +90,6 @@ _CAPABILITIES = (
         native_subagents=CapabilityState.SUPPORTED,
         direct_cli=CapabilityState.SUPPORTED,
         persistent_herdr=CapabilityState.DISABLED,
-        persistent_app_server=CapabilityState.DISABLED,
         controller_observed_return=CapabilityState.CONDITIONAL,
         observed_return_note=_OBSERVED_RETURN_NOTE,
         herdr_note=(
