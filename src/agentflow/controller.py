@@ -457,33 +457,9 @@ def _active_tasks_from_checkpoint(document: Mapping[str, Any], root: str) -> lis
 
 
 def _atomic_json(path: Path, value: Mapping[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    temporary = Path(temporary_name)
-    try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(value, handle, indent=2, sort_keys=True)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        temporary.replace(path)
-        try:
-            directory_descriptor = os.open(path.parent, os.O_RDONLY)
-        except OSError:
-            directory_descriptor = -1
-        if directory_descriptor >= 0:
-            try:
-                os.fsync(directory_descriptor)
-            finally:
-                os.close(directory_descriptor)
-    except BaseException:
-        try:
-            os.close(descriptor)
-        except OSError:
-            pass
-        temporary.unlink(missing_ok=True)
-        raise
+    from agentflow import _fs
+
+    _fs.atomic_write_json(path, value, mode=0o600, fsync=True, fsync_dir=True)
 
 
 def _read_json(path: Path) -> dict[str, Any]:

@@ -140,7 +140,7 @@ def executable() -> str | None:
     for candidate in candidates:
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
-    return shutil.which("bd")
+    return None
 
 
 def run(

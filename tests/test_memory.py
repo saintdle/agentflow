@@ -248,6 +248,28 @@ class MemoryRecallTests(unittest.TestCase):
             with self.assertRaises(SearchError):
                 store.approve("candidate", approval_by="worker:luna", approval_ref="r", approved_at="2026-09-22T00:00:00+00:00")
 
+    def test_find_first_detects_disagreeing_default_max_items_and_item_budget(self) -> None:
+        with MemoryStore() as store:
+            with self.assertRaises(SearchError):
+                store.find_first("stale worker", max_items=5, item_budget=3, now=self.NOW)
+            with self.assertRaises(SearchError):
+                store.find_first("stale worker", max_chars=2_000, character_budget=500, now=self.NOW)
+
+    def test_receipt_spool_prune_accepts_naive_iso_timestamps(self) -> None:
+        from agentflow import memory_runtime
+
+        with tempfile.TemporaryDirectory() as temp:
+            spool = memory_runtime.ReceiptSpool(
+                Path(temp) / "receipts.jsonl",
+                max_events=100,
+                max_bytes=4096,
+                retention_days=30,
+            )
+            rows = [{"timestamp": "2099-01-01T00:00:00", "event": "ok"}]
+            removed = spool._prune(rows)
+            self.assertEqual(removed, 0)
+            self.assertEqual(len(rows), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

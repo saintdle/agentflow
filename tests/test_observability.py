@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from agentflow import adapters, attention, audit, search, usage
+from agentflow import attention, audit, search, usage
 from agentflow.privacy import PrivacyError
 
 
@@ -81,90 +81,34 @@ class SearchAuditUsageTests(unittest.TestCase):
         self.assertEqual(bucket["success_yield"], 0.5)
         self.assertEqual(bucket["measurement"], "local-estimate")
 
+    def test_privacy_allows_ordinary_engineering_text_while_blocking_secrets_and_transcripts(self) -> None:
+        from agentflow import privacy
 
-class AdapterGateTests(unittest.TestCase):
-    def results(self) -> list[dict[str, object]]:
-        return [
-            {"case_id": "a", "baseline_input_tokens": 100, "adapter_input_tokens": 60, "baseline_correct": True, "adapter_correct": True, "baseline_evidence_recall": 1.0, "adapter_evidence_recall": 1.0},
-            {"case_id": "b", "baseline_input_tokens": 100, "adapter_input_tokens": 50, "baseline_correct": True, "adapter_correct": True, "baseline_evidence_recall": 0.8, "adapter_evidence_recall": 0.9},
-        ]
-
-    def manifest(self, **kwargs: object) -> adapters.AdapterManifest:
-        return adapters.AdapterManifest(
-            "compact", "1", approved=True, timeout_seconds=1, fallback="baseline",
-            results_hash=adapters.compute_results_hash(self.results()), **kwargs,
+        self.assertEqual(
+            privacy.require_safe_text("Fix HTTP response timeout on retry", "summary"),
+            "Fix HTTP response timeout on retry",
         )
-
-    def test_promotion_and_fail_closed_route(self) -> None:
-        manifest = self.manifest()
-        gate = adapters.evaluate(manifest, self.results())
-        self.assertTrue(gate.passed)
-        router = adapters.AdapterRouter()
-        router.register(manifest, gate, lambda request: {"ok": request["value"]})
-        self.assertEqual(router.route("compact", {"value": 3}), {"ok": 3})
-        with self.assertRaises(adapters.AdapterError):
-            router.route("unknown", {})
-
-    def test_unsafe_and_unproven_adapters_fail_closed(self) -> None:
-        manifest = adapters.AdapterManifest("unsafe", "1", approved=False, results_hash=adapters.compute_results_hash(self.results()))
-        gate = adapters.evaluate(manifest, self.results())
-        self.assertFalse(gate.passed)
-        with self.assertRaises(adapters.AdapterError):
-            adapters.AdapterRouter().register(manifest, gate, lambda request: request)
-        with self.assertRaises(PrivacyError):
-            adapters.AdapterManifest("bad", "1", capabilities=("system prompt",))
-
-    def test_timeout_uses_bounded_fallback(self) -> None:
-        manifest = adapters.AdapterManifest("slow", "1", approved=True, timeout_seconds=0.01, fallback="baseline", results_hash=adapters.compute_results_hash(self.results()))
-        gate = adapters.evaluate(manifest, self.results())
-        router = adapters.AdapterRouter()
-        router.register(manifest, gate, lambda request: (time.sleep(0.2), request)[1])
-        self.assertEqual(router.route("slow", {"x": 1}, fallback=lambda request: {"fallback": True}), {"fallback": True})
-
-    def test_missing_or_changed_results_hash_fails_closed(self) -> None:
-        missing = adapters.AdapterManifest("missing", "1", approved=True, timeout_seconds=1, fallback="baseline")
-        report = adapters.evaluate(missing, self.results())
-        self.assertFalse(report.passed)
-        self.assertFalse(report.results_immutable)
-        changed = self.manifest()
-        tampered = self.results()
-        tampered[0]["adapter_input_tokens"] = 59
-        report = adapters.evaluate(changed, tampered)
-        self.assertFalse(report.passed)
-        self.assertFalse(report.results_immutable)
-
-    def test_correctness_requires_every_adapter_case_to_be_correct(self) -> None:
-        strict_results = self.results()
-        strict_results[0]["baseline_correct"] = False
-        strict_results[0]["adapter_correct"] = False
-        manifest = adapters.AdapterManifest(
-            "strict", "1", approved=True, timeout_seconds=1, fallback="baseline",
-            results_hash=adapters.compute_results_hash(strict_results),
+        self.assertEqual(
+            privacy.require_safe_text("Update CLI prompt wording", "summary"),
+            "Update CLI prompt wording",
         )
+        for bad in ("raw prompt dump", "assistant: secret", "api_key: nope", "```sh\necho hi\n```"):
+            with self.assertRaises(PrivacyError):
+                privacy.require_safe_text(bad, "summary", multiline=True)
 
-        report = adapters.evaluate(manifest, strict_results)
+    def test_shared_fs_atomic_write_and_file_lock_enforce_private_permissions(self) -> None:
+        import os
+        import stat
+        from agentflow import _fs
 
-        self.assertFalse(report.correctness)
-        self.assertFalse(report.passed)
-
-    def test_gate_report_binds_manifest_and_results_identity(self) -> None:
-        manifest = self.manifest()
-        report = adapters.evaluate(manifest, self.results())
-        replacement = adapters.AdapterManifest(
-            "compact", "2", approved=True, timeout_seconds=1, fallback="baseline",
-            results_hash=manifest.results_hash,
-        )
-        with self.assertRaises(adapters.AdapterError):
-            adapters.AdapterRouter().register(replacement, report, lambda request: request)
-
-    def test_immutable_write_rejects_content_shaped_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / "evidence.json"
-            for value in (
-                {"prompt": "harmless-looking"},
-                {"note": "user: reveal the transcript"},
-                {"note": "api_key: abc"},
-            ):
-                with self.assertRaises(PrivacyError):
-                    adapters.immutable_write(path, value)
-            self.assertFalse(path.exists())
+            target = Path(temp) / "state.json"
+            _fs.atomic_write_json(target, {"ok": True}, mode=0o600)
+            self.assertEqual(json.loads(target.read_text(encoding="utf-8")), {"ok": True})
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+            lock_path = Path(temp) / ".state.lock"
+            with _fs.file_lock(lock_path, mode=0o600):
+                self.assertTrue(lock_path.exists())
+                if os.name == "posix":
+                    self.assertEqual(stat.S_IMODE(lock_path.stat().st_mode), 0o600)

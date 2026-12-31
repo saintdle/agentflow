@@ -68,29 +68,13 @@ ACTIVE_TASK_STATES = frozenset({"claimed_no_session", "running", "launched", "id
 MAX_TOTAL_BYTES = 4096
 TERMINAL_STATES = frozenset({"completed", "failed", "blocked", "halted", "terminal"})
 
-_SECRET_PATTERNS = (
-    ("private-key", re.compile(r"-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----")),
-    ("aws-access-key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-    ("github-token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b")),
-    ("slack-token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
-    ("google-api-key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
-    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{4,}\b")),
-    (
-        "labeled-secret",
-        re.compile(
-            r"(?i)\b(?:api[_-]?key|secret|access[_-]?token|client[_-]?secret|"
-            r"password|passwd|authorization|bearer)\b\s*[:=]\s*\S{6,}"
-        ),
-    ),
-)
+from agentflow import _fs, privacy
 
 
 def scan_for_secrets(text: str) -> list[str]:
     """Return the names of every secret pattern that matches ``text``."""
 
-    if not isinstance(text, str):
-        return []
-    return [name for name, pattern in _SECRET_PATTERNS if pattern.search(text)]
+    return privacy.find_secret_matches(text)
 
 
 def _check_text(field: str, value: Any, *, required: bool) -> str:
@@ -355,33 +339,7 @@ def write_checkpoint(path: Path, data: Any) -> dict[str, Any]:
 def _atomic_write(path: Path, content: str) -> None:
     """Replace ``path`` only after the complete document reaches disk."""
 
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    temporary = Path(temporary_name)
-    try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        temporary.replace(path)
-        try:
-            directory_descriptor = os.open(path.parent, os.O_RDONLY)
-        except OSError:
-            directory_descriptor = -1
-        if directory_descriptor >= 0:
-            try:
-                os.fsync(directory_descriptor)
-            finally:
-                os.close(directory_descriptor)
-    except BaseException:
-        try:
-            os.close(descriptor)
-        except OSError:
-            pass
-        temporary.unlink(missing_ok=True)
-        raise
+    _fs.atomic_write_text(Path(path), content, mode=0o600, fsync=True, fsync_dir=True)
 
 
 def update_checkpoint(path: Path, updates: dict[str, Any]) -> dict[str, Any]:

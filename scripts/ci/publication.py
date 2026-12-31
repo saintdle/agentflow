@@ -53,7 +53,7 @@ def _git(root: Path, *args: str, input_text: str | None = None) -> str:
     return result.stdout
 
 
-def _objects(root: Path) -> dict[str, set[str]]:
+def _objects(root: Path) -> dict[str, tuple[int, set[str]]]:
     output = _git(root, "rev-list", "--objects", "--all")
     objects: dict[str, set[str]] = {}
     for line in output.splitlines():
@@ -70,11 +70,15 @@ def _objects(root: Path) -> dict[str, set[str]]:
         "--batch-check=%(objectname) %(objecttype) %(objectsize)",
         input_text="".join(f"{object_id}\n" for object_id in objects),
     )
-    blobs: dict[str, set[str]] = {}
+    blobs: dict[str, tuple[int, set[str]]] = {}
     for line in checks.splitlines():
         fields = line.split()
         if len(fields) == 3 and fields[1] == "blob":
-            blobs[fields[0]] = objects.get(fields[0], set())
+            try:
+                size = int(fields[2])
+            except ValueError as exc:
+                raise ScanError("Git returned an invalid blob size") from exc
+            blobs[fields[0]] = (size, objects.get(fields[0], set()))
     return blobs
 
 
@@ -122,6 +126,43 @@ def denylist_from_environment(path: Path | None = None) -> tuple[bytes, ...]:
     return _deny_markers(values)
 
 
+def _stream_blobs(root: Path, object_ids: list[str]) -> Iterable[tuple[str, bytes]]:
+    """Read all requested blobs via one streaming `git cat-file --batch` process."""
+    if not object_ids:
+        return
+    try:
+        with subprocess.Popen(
+            ["git", "-C", str(root), "cat-file", "--batch"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as proc:
+            assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+            try:
+                for oid in object_ids:
+                    proc.stdin.write(f"{oid}\n".encode("ascii"))
+                    proc.stdin.flush()
+                    header = proc.stdout.readline().decode("ascii", errors="replace").strip()
+                    parts = header.split()
+                    if len(parts) != 3 or parts[1] != "blob":
+                        raise ScanError("Git blob inspection failed")
+                    size = int(parts[2])
+                    payload = proc.stdout.read(size)
+                    trailing = proc.stdout.read(1)
+                    if len(payload) != size or trailing != b"\n":
+                        raise ScanError("Git blob inspection failed")
+                    yield parts[0], payload
+                proc.stdin.close()
+                if proc.wait(timeout=60) != 0:
+                    raise ScanError("Git blob inspection failed")
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                proc.kill()
+                proc.wait()
+                raise ScanError("Git blob inspection failed") from exc
+    except OSError as exc:
+        raise ScanError("Git blob inspection failed") from exc
+
+
 def scan_repository(
     root: Path,
     *,
@@ -132,39 +173,30 @@ def scan_repository(
     blobs = _objects(repository)
     findings: set[Finding] = set()
     markers = tuple(marker.lower() for marker in deny_markers)
-    for object_id, paths in sorted(blobs.items()):
+    inspect_ids: list[str] = []
+    paths_by_id: dict[str, list[str]] = {}
+    for object_id, (size, paths) in sorted(blobs.items()):
         display_paths = sorted(paths) or ["<unmapped-blob>"]
+        paths_by_id[object_id] = display_paths
         for path in display_paths:
             code = _path_code(path)
             if code:
                 findings.add(Finding(code, object_id, path))
-        size_text = _git(repository, "cat-file", "-s", object_id).strip()
-        try:
-            size = int(size_text)
-        except ValueError as exc:
-            raise ScanError("Git returned an invalid blob size") from exc
         if size > max_blob_bytes:
             for path in display_paths:
                 findings.add(Finding("oversized-uninspected-blob", object_id, path))
             continue
-        try:
-            payload = subprocess.run(
-                ["git", "-C", str(repository), "cat-file", "blob", object_id],
-                capture_output=True,
-                timeout=60,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise ScanError("Git blob inspection failed") from exc
-        if payload.returncode != 0:
-            raise ScanError("Git blob inspection failed")
+        inspect_ids.append(object_id)
+
+    for object_id, payload in _stream_blobs(repository, inspect_ids):
+        display_paths = paths_by_id[object_id]
         codes: set[str] = set()
-        if HOME_PATH.search(payload.stdout):
+        if HOME_PATH.search(payload):
             codes.add("personal-home-path")
         for code, pattern in CREDENTIAL_PATTERNS.items():
-            if pattern.search(payload.stdout):
+            if pattern.search(payload):
                 codes.add(code)
-        lowered = payload.stdout.lower()
+        lowered = payload.lower()
         if any(marker in lowered for marker in markers):
             codes.add("private-denylist-marker")
         for code in codes:

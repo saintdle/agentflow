@@ -98,6 +98,22 @@ class ProviderArgvTests(unittest.TestCase):
             with self.subTest(value=repr(value)), self.assertRaises(ProviderArgvError):
                 provider_argv.pane_command(["echo", value])
 
+    def test_validate_confined_handoff_rejects_symlinked_subdirectory_before_resolve(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            real_dir = root / ".agentflow/tmp/handoffs/real"
+            real_dir.mkdir(parents=True)
+            handoff = real_dir / "task.md"
+            handoff.write_text("# Handoff\n", encoding="utf-8")
+            link_dir = root / ".agentflow/tmp/handoffs/alias"
+            link_dir.symlink_to(real_dir)
+            with self.assertRaises(ProviderArgvError):
+                provider_argv.validate_confined_handoff(
+                    link_dir / "task.md", root=root, provider="codex"
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

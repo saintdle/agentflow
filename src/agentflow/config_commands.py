@@ -178,9 +178,6 @@ def modelrouter_migrate(args: argparse.Namespace) -> int:
             raise project_config_backend.ConfigError("; ".join(errors))
         router = model_policy.default_router()
         legacy_path = data.get("model_policy")
-        implicit_editor = bool(
-            legacy_path and "prose" not in project_config_backend.merge(shared, local)
-        )
         if legacy_path:
             policy_path = Path(legacy_path).expanduser()
             policy_path = policy_path if policy_path.is_absolute() else root / policy_path
@@ -194,8 +191,6 @@ def modelrouter_migrate(args: argparse.Namespace) -> int:
                         "when": "Previously approved for " + ", ".join(route.roles),
                     })
             data.pop("model_policy")
-        if implicit_editor:
-            data["prose"] = {"editor": None}
         if "modelrouter" not in data:
             data["modelrouter"] = router
         model_policy.parse_router(data["modelrouter"])
@@ -215,10 +210,6 @@ def modelrouter_migrate(args: argparse.Namespace) -> int:
                 "Legacy model restrictions become advisory preferences. Exact route selection, "
                 "provider capability checks, budgets and authenticated results remain required. "
                 "Legacy policy files and custom profiles are preserved."
-                + (
-                    " The implicit legacy prose editor is disabled; configure prose.editor explicitly."
-                    if implicit_editor else ""
-                )
             ),
         }
     except (OSError, ValueError, project_config_backend.ConfigError) as exc:

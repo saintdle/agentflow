@@ -23,11 +23,6 @@ TASK_CLASSES = ("scan", "focused-review", "source-heavy-review", "media-review",
 NAME_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 MODEL_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 EFFORT_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{0,15}$")
-DEFAULT_PROSE_EDITOR = {
-    "provider": "codex",
-    "model": "gpt-6-luna",
-    "effort": "medium",
-}
 DEFAULT_EXECUTION = {
     "controller_only": True,
     "max_parallel_workers": 3,
@@ -74,7 +69,6 @@ def default_data() -> dict[str, Any]:
         "schema": SCHEMA,
         "version": VERSION,
         "modelrouter": model_policy.default_router(),
-        "prose": {"editor": None},
         "execution": dict(DEFAULT_EXECUTION),
         "codex": dict(DEFAULT_CODEX),
         "guidance": dict(DEFAULT_GUIDANCE),
@@ -124,7 +118,7 @@ def validate(data: Any, root: Path, *, local: bool = False) -> list[str]:
     # Workflow guidance lives in the generated provider instructions; accepting
     # security-looking but unenforced switches here would create false trust.
     allowed = {
-        "schema", "version", "model_policy", "modelrouter", "prose", "execution", "codex", "guidance", "memory",
+        "schema", "version", "model_policy", "modelrouter", "check", "execution", "codex", "guidance", "memory",
         "package_limits", "skills",
     }
     unknown = sorted(set(data) - allowed)
@@ -146,41 +140,10 @@ def validate(data: Any, root: Path, *, local: bool = False) -> list[str]:
             model_policy.parse_router(data["modelrouter"])
         except model_policy.ModelPolicyError as exc:
             errors.append(str(exc))
-    if "prose" in data:
-        prose = data.get("prose")
-        if not isinstance(prose, dict) or set(prose) != {"editor"}:
-            errors.append("prose must contain exactly an editor field")
-        else:
-            editor = prose.get("editor")
-            if editor is not None:
-                allowed_editor = {"provider", "model", "effort", "max_ai_credits"}
-                if (
-                    not isinstance(editor, dict)
-                    or set(editor) - allowed_editor
-                    or not {"provider", "model", "effort"} <= set(editor)
-                ):
-                    errors.append(
-                        "prose.editor must be null or contain provider, model, effort, "
-                        "and optional max_ai_credits"
-                    )
-                else:
-                    if editor.get("provider") not in PROVIDERS:
-                        errors.append(f"prose.editor.provider must be one of {', '.join(PROVIDERS)}")
-                    model = editor.get("model")
-                    if not isinstance(model, str) or not model_policy.ROUTER_MODEL_PATTERN.fullmatch(model):
-                        errors.append("prose.editor.model has an invalid shape")
-                    effort = editor.get("effort")
-                    if not isinstance(effort, str) or not EFFORT_PATTERN.fullmatch(effort):
-                        errors.append("prose.editor.effort has an invalid shape")
-                    credits = editor.get("max_ai_credits")
-                    if credits is not None and (
-                        not isinstance(credits, int) or isinstance(credits, bool) or credits < 1
-                    ):
-                        errors.append("prose.editor.max_ai_credits must be a positive integer")
-                    if editor.get("provider") == "copilot" and (
-                        not isinstance(credits, int) or isinstance(credits, bool) or credits < 30
-                    ):
-                        errors.append("Copilot prose.editor requires max_ai_credits of at least 30")
+    if "check" in data:
+        check_cmd = data.get("check")
+        if not isinstance(check_cmd, str) or not check_cmd.strip() or any(ord(c) < 32 for c in check_cmd):
+            errors.append("check must be a non-empty single-line command string")
     if "execution" in data:
         execution = data.get("execution")
         if not isinstance(execution, dict) or set(execution) != set(DEFAULT_EXECUTION):
@@ -207,8 +170,8 @@ def validate(data: Any, root: Path, *, local: bool = False) -> list[str]:
         ):
             errors.append("codex must contain a transport field and only supported Codex settings")
         elif isinstance(codex, dict):
-            if "transport" in codex and codex.get("transport") not in {"herdr", "app-server"}:
-                errors.append("codex.transport must be 'herdr' or 'app-server'")
+            if "transport" in codex and codex.get("transport") != "herdr":
+                errors.append("codex.transport must be 'herdr'")
             timeout = codex.get("worker_timeout_seconds", DEFAULT_CODEX["worker_timeout_seconds"])
             if not isinstance(timeout, int) or isinstance(timeout, bool) or not 1 <= timeout <= 86400:
                 errors.append("codex.worker_timeout_seconds must be an integer between 1 and 86400")
@@ -339,8 +302,8 @@ def merge(shared: dict[str, Any], local: dict[str, Any]) -> dict[str, Any]:
     if "modelrouter" in local:
         result.pop("model_policy", None)
         result["modelrouter"] = copy.deepcopy(local["modelrouter"])
-    if "prose" in local:
-        result["prose"] = local["prose"]
+    if "check" in local:
+        result["check"] = local["check"]
     if "execution" in local:
         result["execution"] = local["execution"]
     if "codex" in local:
@@ -379,14 +342,10 @@ def load_for_dispatch(root: Path) -> dict[str, Any]:
     return load(root)
 
 
-def prose_editor(data: dict[str, Any]) -> dict[str, Any] | None:
-    """Return the configured exact editor route, defaulting legacy projects safely."""
-
-    prose = data.get("prose")
-    if prose is None:
-        return None if "modelrouter" in data else dict(DEFAULT_PROSE_EDITOR)
-    editor = prose.get("editor")
-    return dict(editor) if isinstance(editor, dict) else None
+def check_command(data: dict[str, Any]) -> str:
+    """Return the configured repository verification command, if declared."""
+    value = data.get("check")
+    return value.strip() if isinstance(value, str) else ""
 
 
 def execution_settings(data: dict[str, Any]) -> dict[str, Any]:
@@ -443,11 +402,10 @@ def write_layer(root: Path, data: dict[str, Any], *, local: bool) -> Path:
     errors = validate(data, root, local=local)
     if errors:
         raise ConfigError("; ".join(errors))
+    from agentflow import _fs
+
     path = local_config_path(root) if local else config_path(root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    _fs.atomic_write_json(path, data, fsync=True)
     return path
 
 

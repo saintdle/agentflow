@@ -8,13 +8,13 @@ Raw provider session identifiers are never persisted.
 from __future__ import annotations
 
 from contextlib import contextmanager
-import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
-import tempfile
 from typing import Any, Iterator, Mapping
+
+from agentflow import _fs
 
 
 SCHEMA = "agentflow.workspace-bindings@1"
@@ -47,15 +47,8 @@ def current_sessions(provider: str, environ: Mapping[str, str] | None = None) ->
 
 @contextmanager
 def _locked(path: Path) -> Iterator[None]:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lock = path.with_suffix(path.suffix + ".lock")
-    with lock.open("a+") as handle:
-        os.chmod(lock, 0o600)
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    with _fs.file_lock(path.with_suffix(path.suffix + ".lock"), mode=0o600):
+        yield
 
 
 def _read(path: Path) -> dict[str, Any]:
@@ -70,21 +63,7 @@ def _read(path: Path) -> dict[str, Any]:
 
 
 def _write(path: Path, value: Mapping[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=".bindings-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(value, handle, sort_keys=True, separators=(",", ":"))
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(temporary, 0o600)
-        os.replace(temporary, path)
-    finally:
-        try:
-            os.unlink(temporary)
-        except FileNotFoundError:
-            pass
+    _fs.atomic_write_json(path, value, mode=0o600, compact=True, fsync=True)
 
 
 def bind(

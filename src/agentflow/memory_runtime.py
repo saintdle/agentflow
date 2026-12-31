@@ -68,12 +68,9 @@ def _private(path: Path) -> None:
 
 
 def _write_json(path: Path, value: Mapping[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    temporary.write_text(json.dumps(dict(value), indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    _private(temporary)
-    os.replace(temporary, path)
-    _private(path)
+    from agentflow import _fs
+
+    _fs.atomic_write_json(path, dict(value), mode=0o600, fsync=True)
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -84,27 +81,10 @@ def _read_json(path: Path) -> dict[str, Any]:
     return dict(value) if isinstance(value, dict) else {}
 
 
-class _Lock:
-    def __init__(self, path: Path) -> None:
-        self.path, self.handle = path, None
+def _Lock(path: Path) -> Any:
+    from agentflow import _fs
 
-    def __enter__(self) -> "_Lock":
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            self.path.parent.chmod(0o700)
-        except OSError:
-            pass
-        self.handle = self.path.open("a+", encoding="utf-8")
-        _private(self.path)
-        if fcntl is not None:
-            fcntl.flock(self.handle.fileno(), fcntl.LOCK_EX)
-        return self
-
-    def __exit__(self, *_: Any) -> None:
-        if self.handle is not None:
-            if fcntl is not None:
-                fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
-            self.handle.close()
+    return _fs.file_lock(path, mode=0o600, dir_mode=0o700)
 
 
 def _settings(settings: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -178,6 +158,8 @@ class ReceiptSpool:
             stamp = row.get("timestamp")
             try:
                 parsed = dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=dt.timezone.utc)
             except (ValueError, TypeError):
                 parsed = _now()
             timestamps[id(row)] = parsed

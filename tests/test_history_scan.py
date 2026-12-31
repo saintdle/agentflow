@@ -3,10 +3,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
-from agentflow import publication
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci"))
+import publication
 
 
 def git(root: Path, *args: str) -> None:

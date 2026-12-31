@@ -47,22 +47,11 @@ unrelated projects.
   context.
 - Beads/Herdr lifecycle reconciliation for claims, sessions, results, and
   dispositions.
-- Fail-closed preflight, controller-selected model routing, imported-asset verification, and
-  macOS-only hardened subprocess isolation.
-- A conditional prose-quality lane for Claude-authored reader content: free
-  deterministic checks first, then at most one bounded edit through a
-  configurable exact provider route when needed, with source preservation and
-  domain validation. Configure an exact editor route; new projects have no implicit editing model.
+- Fail-closed preflight, controller-selected model routing, and imported-asset verification.
+- Single-command workspace inspection via `agentflow status` and repo-agnostic readiness checks.
 
 Agentflow routes skills; it does not replace domain expertise. A repository's
 own skills and instructions remain authoritative.
-
-See [Conditional prose quality](docs/PROSE_QUALITY.md) for controller-driven
-blog, documentation, and Instruqt examples.
-
-The optional [Codex SDK diagnostics and App Server prototype](docs/CODEX_SDK.md)
-are experimental. Diagnostics are read-only; App Server worker tasks are
-currently blocked before inference, and Herdr remains the default transport.
 
 ## How the components fit together
 
@@ -179,6 +168,7 @@ Initialize Agentflow and Beads in an existing Git repository:
 ```sh
 cd /path/to/project
 agentflow init . --beads
+agentflow status
 agentflow beads status .
 agentflow doctor
 ```
@@ -234,8 +224,7 @@ reviewed import contract exists.
 
 Native handoffs are the bounded direct-session lane. They return their result
 in the provider session and deliberately contain no protected result-file
-contract. `agentflow prose prepare` uses this lane for its one-shot sibling-file
-editing pass. Controller dispatch always materializes an external handoff,
+contract. Controller dispatch always materializes an external handoff,
 regardless of an older task's omitted lane metadata.
 You can inspect the same packaging boundary without launching a provider:
 
@@ -279,17 +268,15 @@ locations, and team-safe setup patterns.
 
 ## Platform support
 
-| Platform | Core CLI | Hardened isolation |
-| --- | --- | --- |
-| macOS | Supported | Available through `sandbox-exec`; probes fail closed |
-| Linux | Supported | Not available in `0.0.13`; requests fail closed |
-| Windows | Not supported in `0.0.13` | Not available |
+| Platform | Core CLI |
+| --- | --- |
+| macOS | Supported |
+| Linux | Supported |
+| Windows | Best-effort (file locking supported; Herdr/Unix session workflows are POSIX-only) |
 
-Core coordination can run on macOS and Linux. Hardened isolation is a distinct,
-macOS-only security control; ordinary execution on Linux is not equivalent
-confinement. In `0.0.13`, `agentflow isolation launch` provides synchronous
-hardened execution. Direct handoff and persistent Herdr/controller launches
-reject hardened profiles rather than treating a successful probe as confinement.
+Core coordination runs on macOS and Linux. Running a command in a shell,
+virtual environment, worktree, or terminal multiplexer is not an OS sandbox;
+use a dedicated container or VM when executing untrusted code.
 
 ## Documentation
 

@@ -20,7 +20,6 @@ REQUIRED_WHEEL_FILES = {
     "agentflow/context_budget.py",
     "agentflow/execution.py",
     "agentflow/guidance.py",
-    "agentflow/publication.py",
     "agentflow/reconciliation.py",
     "agentflow/resources/agents/claude/agentflow-controller.md",
     "agentflow/resources/agents/claude/agentflow-explorer.md",
