@@ -18,6 +18,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from agentflow import privacy as privacy_backend
+
 try:  # fcntl is available on the supported local Unix environments.
     import fcntl
 except ImportError:  # pragma: no cover - Windows fallback (thread safety remains).
@@ -80,94 +82,48 @@ _PROVIDERS = {
 
 _EVENTS = {
     "sessionstart": "session.start",
-    "session_start": "session.start",
-    "session.start": "session.start",
     "start": "session.start",
     "sessionstop": "session.stop",
-    "session_stop": "session.stop",
-    "session.stop": "session.stop",
     "sessionend": "session.stop",
-    "session_end": "session.stop",
-    "session.end": "session.stop",
-    "session.shutdown": "session.stop",
+    "sessionshutdown": "session.stop",
     "shutdown": "session.stop",
     "stop": "session.stop",
     "sessionmodelchange": "session.model_change",
-    "session_model_change": "session.model_change",
-    "session.model_change": "session.model_change",
     "modelchange": "session.model_change",
-    "model_change": "session.model_change",
     "sessionpause": "session.pause",
-    "session_pause": "session.pause",
-    "session.pause": "session.pause",
     "sessionresume": "session.resume",
-    "session_resume": "session.resume",
-    "session.resume": "session.resume",
     "agentstart": "agent.start",
-    "agent_start": "agent.start",
-    "agent.start": "agent.start",
     "agentstop": "agent.stop",
-    "agent_stop": "agent.stop",
-    "agent.stop": "agent.stop",
     "turnstart": "turn.start",
-    "turn_start": "turn.start",
-    "turn.start": "turn.start",
     "turnstop": "turn.stop",
-    "turn_stop": "turn.stop",
-    "turn.stop": "turn.stop",
     "error": "session.error",
     "sessionerror": "session.error",
-    "session_error": "session.error",
-    "session.error": "session.error",
     "userpromptsubmit": "prompt.submit",
-    "user_prompt_submit": "prompt.submit",
     "userpromptsubmitted": "prompt.submit",
-    "prompt.submit": "prompt.submit",
-    "prompt_submit": "prompt.submit",
+    "promptsubmit": "prompt.submit",
     "presubmit": "prompt.submit",
     "pretooluse": "tool.start",
-    "pre_tool_use": "tool.start",
     "toolstart": "tool.start",
-    "tool_start": "tool.start",
-    "tool.start": "tool.start",
-    "posttooluse": "tool.success",
-    "post_tool_use": "tool.success",
-    "toolsuccess": "tool.success",
-    "tool_success": "tool.success",
-    "tool.success": "tool.success",
-    "posttoolusefailure": "tool.failure",
-    "post_tool_use_failure": "tool.failure",
-    "toolfailure": "tool.failure",
-    "tool_failure": "tool.failure",
-    "tool.failure": "tool.failure",
     "toolcall": "tool.start",
-    "tool_call": "tool.start",
     "toolexecutionstart": "tool.start",
-    "tool_execution_start": "tool.start",
     "functioncall": "tool.start",
-    "function_call": "tool.start",
+    "posttooluse": "tool.success",
+    "toolsuccess": "tool.success",
     "toolexecutionend": "tool.success",
-    "tool_execution_end": "tool.success",
     "functionresult": "tool.success",
-    "function_result": "tool.success",
+    "posttoolusefailure": "tool.failure",
+    "toolfailure": "tool.failure",
     "toolexecutionerror": "tool.failure",
-    "tool_execution_error": "tool.failure",
     "functionerror": "tool.failure",
-    "function_error": "tool.failure",
     "precompact": "context.compact",
-    "pre_compact": "context.compact",
     "postcompact": "context.compact",
-    "post_compact": "context.compact",
     "contextcompact": "context.compact",
-    "context_compact": "context.compact",
-    "context.compact": "context.compact",
     "contextcompaction": "context.compact",
-    "context_compaction": "context.compact",
     "compaction": "context.compact",
 }
 
 _PROMPT_EVENTS = {
-    "prompt", "message", "messages", "assistantmessage", "tool", "tooluse", "tool_use",
+    "prompt", "message", "messages", "assistantmessage", "tool", "tooluse",
 }
 _UNSAFE_KEY_PARTS = (
     "prompt", "message", "reasoning", "thinking", "transcript", "response",
@@ -185,11 +141,6 @@ _SAFE_KEYS = {
     "failure_ref", "resolution_ref", "failure_id", "resolution_id", "resolves_failure_ref",
 }
 
-_SECRET_RE = re.compile(
-    r"(?i)(?:api[_-]?key|access[_-]?token|client[_-]?secret|password|secret[_-]?access[_-]?key)\s*[:=]"
-    r"|(?:bearer\s+|(?:sk|ghp|github_pat|glpat|xox[baprs]|npm|pypi)[-_])[A-Za-z0-9._~+/=-]{10,}"
-    r"|-----BEGIN [^-]*PRIVATE KEY-----"
-)
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,191}$")
 _SESSION_HASH_RE = re.compile(r"^sess_[0-9a-f]{64}$")
 _WORKSPACE_HASH_RE = re.compile(r"^ws_[0-9a-f]{64}$")
@@ -221,7 +172,7 @@ def _text(value: Any, field: str, *, limit: int = 240) -> str:
     value = value.strip()
     if len(value) > limit or any(ord(c) < 32 and c not in "\t" for c in value) or "\n" in value:
         raise EventValidationError(f"{field} is not bounded metadata")
-    if _SECRET_RE.search(value):
+    if privacy_backend.find_secret_matches(value):
         raise EventPrivacyError(f"{field} contains credential material")
     return value
 
@@ -283,7 +234,7 @@ def _canonical_provider(value: Any) -> str:
 def _canonical_event(value: Any) -> str:
     if not isinstance(value, str):
         raise EventValidationError("event type must be a string")
-    key = re.sub(r"[^a-z0-9_.-]", "", value.strip().lower())
+    key = re.sub(r"[^a-z]", "", value.strip().lower())
     if key in _PROMPT_EVENTS:
         raise EventPrivacyError("prompt, message, and tool events are not stored")
     event = _EVENTS.get(key)

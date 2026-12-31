@@ -3,23 +3,85 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from agentflow import project_config
+
 
 # The assessor is strictly read-only: it inspects the tree and reports, and must
 # never create, modify, or delete a file. Owners accept or reject any proposal.
 
+_CHECK_MARKERS = (
+    "scripts/validate.py",
+    "Makefile",
+    "Justfile",
+    "package.json",
+    "Cargo.toml",
+    "go.mod",
+    "pyproject.toml",
+)
+_TEST_GLOBS = (
+    "test_*.py",
+    "*_test.py",
+    "*_test.go",
+    "*.test.js",
+    "*.test.ts",
+    "*.test.tsx",
+    "*.spec.js",
+    "*.spec.ts",
+    "*.spec.tsx",
+    "*_test.rs",
+)
 
-def _first_present(root: Path, candidates: tuple[str, ...]) -> str | None:
+
+def first_present(root: Path, candidates: tuple[str, ...]) -> str | None:
     for candidate in candidates:
         if (root / candidate).exists():
             return candidate
     return None
 
 
-def _has_tests(root: Path) -> bool:
-    tests_dir = root / "tests"
-    if tests_dir.is_dir():
-        return any(tests_dir.glob("test_*.py")) or any(tests_dir.rglob("*_test.py"))
-    return bool(list(root.glob("test_*.py")))
+def _configured_check(root: Path) -> str | None:
+    try:
+        loaded = project_config.load(root)
+    except Exception:
+        return None
+    return project_config.check_command(loaded)
+
+
+def has_deterministic_checks(root: Path) -> bool:
+    if _configured_check(root):
+        return True
+    if first_present(root, _CHECK_MARKERS) is not None:
+        return True
+    workflows = root / ".github/workflows"
+    return workflows.is_dir() and any(workflows.glob("*.y*ml"))
+
+
+def has_tests(root: Path) -> bool:
+    for dirname in ("tests", "test", "spec", "__tests__"):
+        directory = root / dirname
+        if directory.is_dir():
+            for pattern in _TEST_GLOBS:
+                if any(directory.rglob(pattern)):
+                    return True
+            if (root / "Cargo.toml").is_file() and any(directory.rglob("*.rs")):
+                return True
+    for pattern in _TEST_GLOBS:
+        if any(root.glob(pattern)):
+            return True
+    src_dir = root / "src"
+    if src_dir.is_dir():
+        for pattern in ("*_test.go", "*.test.ts", "*.test.tsx", "*.test.js", "*.spec.ts", "*.spec.js"):
+            if any(src_dir.rglob(pattern)):
+                return True
+    return False
+
+
+def has_domain_skills(root: Path) -> bool:
+    return (root / ".agents/skills").is_dir() or (root / ".claude/skills").is_dir()
+
+
+_first_present = first_present
+_has_tests = has_tests
 
 
 def _finding(fid: str, severity: str, area: str, finding: str, recommendation: str) -> dict[str, str]:
@@ -38,7 +100,7 @@ def assess(root: Path) -> dict[str, Any]:
     root = root.resolve()
     findings: list[dict[str, str]] = []
 
-    instructions = _first_present(
+    instructions = first_present(
         root, ("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md")
     )
     if instructions is None:
@@ -53,29 +115,32 @@ def assess(root: Path) -> dict[str, Any]:
             )
         )
 
-    if not (root / "scripts/validate.py").exists() and not (root / "Makefile").exists():
+    checks_present = has_deterministic_checks(root)
+    if not checks_present:
         findings.append(
             _finding(
                 "checks",
                 "high",
                 "deterministic-checks",
-                "No deterministic validator (scripts/validate.py or Makefile) was found.",
-                "Add a single command that validates the repository deterministically.",
+                "No deterministic check runner or project manifest (configured 'check', "
+                "Makefile, package.json, pyproject.toml, go.mod, Cargo.toml, or scripts/validate.py) was found.",
+                "Configure a single 'check' command in .agentflow/config.json or add a standard project check runner.",
             )
         )
 
-    if not _has_tests(root):
+    tests_present = has_tests(root)
+    if not tests_present:
         findings.append(
             _finding(
                 "tests",
                 "high",
                 "deterministic-checks",
-                "No test files (tests/test_*.py) were discovered.",
+                "No test files were discovered.",
                 "Add a runnable test suite so agents can prove changes.",
             )
         )
 
-    skills_present = (root / ".agents/skills").is_dir() or (root / ".claude/skills").is_dir()
+    skills_present = has_domain_skills(root)
     if not skills_present:
         findings.append(
             _finding(
@@ -114,9 +179,8 @@ def assess(root: Path) -> dict[str, Any]:
     return {
         "root": str(root),
         "instructions_entrypoint": instructions,
-        "has_deterministic_checks": (root / "scripts/validate.py").exists()
-        or (root / "Makefile").exists(),
-        "has_tests": _has_tests(root),
+        "has_deterministic_checks": checks_present,
+        "has_tests": tests_present,
         "has_domain_skills": skills_present,
         "findings": findings,
         "ready": not findings,

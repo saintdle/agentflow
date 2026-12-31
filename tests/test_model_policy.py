@@ -271,6 +271,10 @@ class ValidateRouteMatrixTests(unittest.TestCase):
     def test_copilot_sonnet_editing_passes(self) -> None:
         self._assert_pass(provider="copilot", role="editing", model="claude-sonnet-4.6", effort="medium")
 
+    def test_copilot_claude_5_6_routes_pass(self) -> None:
+        self._assert_pass(provider="copilot", role="coding", model="claude-sonnet-5.6", effort="medium")
+        self._assert_pass(provider="copilot", role="review", model="claude-opus-5.6", effort="high")
+
     def test_copilot_rejects_direct_claude_4_8_id(self) -> None:
         self._assert_fail(provider="copilot", role="controller", model="claude-opus-4-8", effort="high")
 

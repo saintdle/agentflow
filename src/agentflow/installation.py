@@ -98,36 +98,9 @@ def save_managed_install_manifest(manifest: Mapping[str, Any], path: Path | None
         if uid is not None and manifest_path.stat().st_uid != uid:
             raise ValueError("managed install manifest is not owned by the current user")
     manifest_path.parent.chmod(0o700)
-    descriptor, temporary_name = tempfile.mkstemp(prefix=f".{manifest_path.name}.", dir=manifest_path.parent)
-    temporary = Path(temporary_name)
-    try:
-        os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump(manifest, handle, indent=2, sort_keys=True)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, manifest_path)
-        manifest_path.chmod(0o600)
-        try:
-            directory = os.open(manifest_path.parent, os.O_RDONLY)
-        except OSError:
-            directory = -1
-        if directory >= 0:
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-    except BaseException:
-        try:
-            os.close(descriptor)
-        except OSError:
-            pass
-        try:
-            temporary.unlink()
-        except OSError:
-            pass
-        raise
+    from agentflow import _fs
+
+    _fs.atomic_write_json(manifest_path, manifest, mode=0o600, fsync=True, fsync_dir=True)
 
 
 def _tree_contents(root: Any) -> dict[str, bytes]:

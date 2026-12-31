@@ -107,17 +107,33 @@ def validate_confined_handoff(
     """
     candidate = Path(path).expanduser()
     root_path = Path(root).expanduser().resolve()
+    handoff_dir = root_path / ".agentflow/tmp/handoffs"
+    for ancestor in (
+        root_path / ".agentflow",
+        root_path / ".agentflow/tmp",
+        handoff_dir,
+    ):
+        if ancestor.is_symlink():
+            raise ProviderArgvError("handoff path contains a symlinked directory")
+    # Walk raw path components *before* resolving so symlinked subdirectories
+    # beneath .agentflow/tmp/handoffs are caught before resolve() erases them.
+    current = candidate
+    while True:
+        if current.is_symlink():
+            raise ProviderArgvError("handoff path contains a symlink")
+        try:
+            if current.resolve(strict=True) == handoff_dir:
+                break
+        except OSError as exc:
+            raise ProviderArgvError("handoff must be beneath .agentflow/tmp/handoffs") from exc
+        if current.parent == current:
+            raise ProviderArgvError("handoff must be beneath .agentflow/tmp/handoffs")
+        current = current.parent
     try:
         resolved = candidate.resolve(strict=True)
-        resolved.relative_to(root_path / ".agentflow/tmp/handoffs")
+        resolved.relative_to(handoff_dir)
     except (OSError, ValueError) as exc:
         raise ProviderArgvError("handoff must be beneath .agentflow/tmp/handoffs") from exc
-    handoff_dir = root_path / ".agentflow/tmp/handoffs"
-    current = handoff_dir
-    while current != resolved.parent:
-        if current.is_symlink():
-            raise ProviderArgvError("handoff path contains a symlinked directory")
-        current = current / resolved.relative_to(current).parts[0]
     if candidate.is_symlink() or not candidate.is_file() or candidate.suffix.lower() != ".md":
         raise ProviderArgvError("handoff must be a regular non-symlink Markdown file")
     try:

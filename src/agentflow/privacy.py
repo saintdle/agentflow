@@ -15,24 +15,34 @@ class PrivacyError(ValueError):
     """Raised when a value crosses the metadata-only privacy boundary."""
 
 
-SECRET_PATTERNS = (
-    re.compile(r"(?i)\b(?:api[_-]?key|access[_-]?token|client[_-]?secret|password)\b\s*[:=]"),
-    re.compile(r"(?i)\b(?:aws_)?secret_access_key\b\s*[:=]\s*['\"]?[A-Za-z0-9/+=]{16,}"),
-    re.compile(r"\b(?:sk|ghp|github_pat|glpat|xox[baprs]|npm|pypi)[-_][A-Za-z0-9_-]{12,}\b", re.I),
-    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
-    re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{12,}\b", re.I),
-    re.compile(r"\b(?:A3T|AKIA|ASIA|AGPA|AIDA|ANPA|ANVA|AROA)[0-9A-Z]{16}\b"),
-    re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"),
-    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
+NAMED_SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("private-key", re.compile(r"-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----")),
+    ("aws-access-key", re.compile(r"\b(?:A3T|AKIA|ASIA|AGPA|AIDA|ANPA|ANVA|AROA)[0-9A-Z]{16}\b")),
+    ("aws-secret-key", re.compile(r"(?i)\b(?:aws_)?secret_access_key\b\s*[:=]\s*['\"]?[A-Za-z0-9/+=]{16,}")),
+    ("github-token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,})\b", re.I)),
+    ("slack-token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b", re.I)),
+    ("provider-token", re.compile(r"\b(?:sk|glpat|npm|pypi)[-_][A-Za-z0-9_-]{10,}\b", re.I)),
+    ("google-api-key", re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b")),
+    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{4,}\b")),
+    ("bearer-token", re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{10,}\b", re.I)),
+    (
+        "labeled-secret",
+        re.compile(
+            r"\b(?:api[_-]?key|access[_-]?token|client[_-]?secret|password|passwd|authorization)\b\s*[:=]"
+            r"|\bsecret\b\s*[:=]\s*\S{6,}",
+            re.I,
+        ),
+    ),
 )
+SECRET_PATTERNS = tuple(pattern for _, pattern in NAMED_SECRET_PATTERNS)
 TRANSCRIPT_PATTERNS = (
     re.compile(r"(?im)^\s*(?:user|assistant|system|developer|tool)\s*:"),
     re.compile(r"(?i)\b(?:begin|end) (?:transcript|raw log|system prompt)\b"),
     re.compile(r"(?i)\bignore (?:all |the )?(?:previous|prior|above) instructions\b"),
     re.compile(r"(?i)\b(?:system|developer) (?:prompt|message|instructions?)\b"),
-    re.compile(r"(?i)\b(?:raw\s+)?(?:prompt|transcript|response)\b"),
+    re.compile(r"(?i)\braw\s+(?:prompt|transcript|response)\b"),
     re.compile(r"(?i)</?(?:system|developer|assistant|tool)(?:\s|>)"),
-    re.compile(r"```"),
+    re.compile(r"(?m)^```"),
 )
 FORBIDDEN_KEYS = frozenset(
     {
@@ -40,6 +50,13 @@ FORBIDDEN_KEYS = frozenset(
         "thinking", "tools", "tool_inputs", "tool_results", "transcript", "logs",
     }
 )
+
+
+def find_secret_matches(text: Any) -> list[str]:
+    """Return the names of all secret patterns matched in *text*."""
+    if not isinstance(text, str):
+        return []
+    return [name for name, pattern in NAMED_SECRET_PATTERNS if pattern.search(text)]
 
 
 def unsafe_text(value: Any) -> bool:

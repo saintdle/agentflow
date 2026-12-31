@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from agentflow import _fs
 from agentflow.privacy import PrivacyError, require_safe_mapping, require_safe_text
 
 
@@ -92,10 +93,8 @@ class AuditLog:
 
     def append(self, event: AuditEvent) -> AuditEvent:
         if self.path is not None:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            with self.path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(event.to_dict(), sort_keys=True, separators=(",", ":")) + "\n")
-            self.path.chmod(0o600)
+            line = json.dumps(event.to_dict(), sort_keys=True, separators=(",", ":"))
+            _fs.append_private_line(self.path, line, mode=0o600)
         return event
 
     def read(self) -> list[AuditEvent]:

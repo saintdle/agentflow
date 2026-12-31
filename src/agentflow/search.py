@@ -91,7 +91,8 @@ def _validate_approver(value: str) -> str:
     lowered = value.lower()
     if not (lowered.startswith("controller:") or lowered.startswith("human:")):
         raise SearchError("approval_by must identify a controller or human approver")
-    if "worker" in lowered or lowered.startswith("controller:worker") or lowered.startswith("human:worker"):
+    _, _, subject = lowered.partition(":")
+    if re.search(r"(?:^|[^a-z0-9])worker(?:$|[^a-z0-9])", subject):
         raise SearchError("worker identities cannot approve knowledge")
     return value
 

@@ -128,8 +128,8 @@ spawn instead of promising an unavailable result path.
 
 A native handoff is intentionally different: it is a bounded direct provider
 session, returns through that session, and contains no machine result-file
-contract. This keeps direct utilities such as the conditional prose editor
-usable without falsely advertising controller-owned environment variables.
+contract. This keeps direct provider sessions usable without falsely
+advertising controller-owned environment variables.
 Controller dispatch always materializes external mode before Herdr launch.
 
 Tasks whose persisted launch metadata contains `"sterile": true` or
@@ -154,46 +154,18 @@ reading other accessible paths. Combine it with an appropriate machine,
 container, or reviewed isolation boundary when local filesystem confidentiality
 depends on enforcement rather than launch discipline.
 
-## Hardened isolation
+## Host isolation boundary
 
-Hardened subprocess isolation in `0.0.13` is available only on macOS through
-`/usr/bin/sandbox-exec`. Process execution, writes, and network access are
-deny-by-default. Reads use a different boundary: the profile permits blanket
-system reads so interpreters and toolchains can start, denies protected home
-roots such as `/Users`, and then explicitly re-allows only caller-declared
-read/write roots plus an ephemeral home. Undeclared system paths such as
-`/private/tmp`, `/opt`, or mounted volumes may therefore remain readable. It
-also bounds resources and runtime and tears down the process group on timeout.
-
-```sh
-agentflow isolation probe --write /path/to/scratch
-agentflow isolation launch --write /path/to/scratch -- python3 script.py
-```
-
-The probe validates controls against fresh state, but a successful probe is not
-confinement for a later process. `agentflow isolation launch` is the separate,
-synchronous path that applies the generated hardened profile to the supplied
-command. A missing control, ambiguous network result, unavailable
-`sandbox-exec`, or non-macOS host fails closed.
+Agentflow does not provide an operating-system sandbox. Running a command in a
+shell, virtual environment, worktree, or terminal multiplexer is not an
+isolation boundary. Use a dedicated machine, virtual machine, or reviewed
+container boundary for genuinely hostile code or high-value credentials. Do not
+place secrets in globally readable temporary, toolchain, or mounted-volume
+paths and rely on Agentflow to hide them.
 
 Direct `agentflow handoff launch` validates native handoffs against exact role,
 model, effort, and policy. External handoffs require the controller-owned Herdr
-path. Neither path is the synchronous isolation path: a handoff declaring
-`isolation_profile: hardened` is rejected rather than launched unconfined.
-Authenticated Herdr/controller launch also rejects hardened handoffs in
-`0.0.13`, because a probe cannot confine the later persistent provider session.
-Use `agentflow isolation launch` for synchronous hardened commands;
-persistent-session confinement is not currently provided.
-
-Linux can run the core CLI but has no equivalent hardened isolation in `0.0.13`.
-Running a command in a shell, virtual environment, worktree, or terminal
-multiplexer is not an isolation boundary.
-
-`sandbox-exec` is a platform facility with its own limitations. Use a dedicated
-machine, virtual machine, or reviewed container boundary for genuinely hostile
-code or high-value credentials. Do not place secrets in globally readable
-temporary, toolchain, or mounted-volume paths and rely on Agentflow to hide
-them.
+path so the leased root controller can mint the authenticated return channel.
 
 ## Publication history gate
 

@@ -20,6 +20,7 @@ import time
 from typing import Any, Iterable
 
 from agentflow import beads as beads_backend
+from agentflow import privacy as privacy_backend
 
 try:
     import fcntl
@@ -34,7 +35,15 @@ except ImportError:  # pragma: no cover - POSIX systems
 
 PROVIDERS = ("copilot", "codex", "claude")
 ARCHIVE_ENV = "AGENTFLOW_HISTORY_ARCHIVE"
-DEFAULT_ARCHIVE = Path("~/Library/Application Support/Agentflow/history").expanduser()
+def _default_archive() -> Path:
+    if sys.platform == "darwin":
+        return Path("~/Library/Application Support/Agentflow/history").expanduser()
+    xdg = os.environ.get("XDG_DATA_HOME", "").strip()
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".local/share"
+    return base / "agentflow/history"
+
+
+DEFAULT_ARCHIVE = _default_archive()
 MANIFEST_NAME = "manifest.json"
 ARTIFACT_CONFIG_NAME = "artifacts.json"
 TRANSACTION_NAME = ".history-pending-update.json"
@@ -49,21 +58,7 @@ SUMMARY_FIELDS = {
     "blockers": 8,
     "unresolved": 8,
 }
-SECRET_PATTERNS = (
-    re.compile(r"(?i)\b(?:api[_-]?key|access[_-]?token|client[_-]?secret|password)\b\s*[:=]"),
-    re.compile(
-        r"(?i)\b(?:aws_)?secret_access_key\b\s*[:=]\s*['\"]?[A-Za-z0-9/+=]{16,}"
-    ),
-    re.compile(
-        r"\b(?:sk|ghp|github_pat|glpat|xox[baprs]|npm|pypi)[-_][A-Za-z0-9_-]{12,}\b",
-        re.IGNORECASE,
-    ),
-    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
-    re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{12,}\b", re.IGNORECASE),
-    re.compile(r"\b(?:A3T|AKIA|ASIA|AGPA|AIDA|ANPA|ANVA|AROA)[0-9A-Z]{16}\b"),
-    re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"),
-    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
-)
+SECRET_PATTERNS = privacy_backend.SECRET_PATTERNS
 UNTRUSTED_SUMMARY_PATTERNS = (
     re.compile(r"(?im)^\s*(?:user|assistant|system|developer|tool)\s*:"),
     re.compile(r"(?i)\bignore (?:all |the )?(?:previous|prior|above) instructions\b"),
@@ -126,14 +121,16 @@ def _lock_file_descriptor(path: Path) -> int:
             path_value = path.lstat()
         except OSError as exc:
             raise HistoryError("History archive lock changed while opening") from exc
+        uid = getattr(os, "getuid", lambda: None)()
         if (
             not stat.S_ISREG(value.st_mode)
             or stat.S_ISLNK(path_value.st_mode)
             or (value.st_dev, value.st_ino) != (path_value.st_dev, path_value.st_ino)
-            or value.st_uid != os.getuid()
+            or (uid is not None and value.st_uid != uid)
         ):
             raise HistoryError("History archive lock is not a private regular file")
-        os.fchmod(descriptor, 0o600)
+        if hasattr(os, "fchmod"):
+            os.fchmod(descriptor, 0o600)
         if fcntl is None and msvcrt is not None and value.st_size == 0:
             os.write(descriptor, b"\0")
             os.fsync(descriptor)

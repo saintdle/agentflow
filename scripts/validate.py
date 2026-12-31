@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 import subprocess
 import sys
-try:
-    import tomllib
-except ModuleNotFoundError:  # Python 3.10 compatibility
-    import tomli as tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from agentflow import _fs
 from agentflow import assets as assets_backend
 from agentflow import model_policy
 from agentflow import project_config
@@ -19,6 +17,7 @@ from sync_resources import check_resources
 
 
 ROOT = Path(__file__).resolve().parents[1]
+IGNORED_DIRS = frozenset({".git", ".venv", "venv", ".agentflow", ".beads", "dist", "build", "__pycache__", ".mypy_cache"})
 ADAPTED_SKILLS = ("code-review", "diagnosing-bugs", "to-tickets", "wayfinder")
 MIT_NOTICE_MARKERS = (
     "MIT License",
@@ -42,9 +41,94 @@ def _looks_like_model_policy(data: object) -> bool:
     return isinstance(data, dict) and data.get("schema") == model_policy.SCHEMA
 
 
+def _tracked_files(root: Path, suffix: str) -> list[Path]:
+    """Return git-tracked files matching ``suffix`` (or filtered rglob outside Git)."""
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z", "--", f"*{suffix}"],
+            capture_output=True,
+            check=False,
+        )
+        if completed.returncode == 0 and completed.stdout:
+            paths = [
+                root / rel.decode("utf-8", errors="surrogateescape")
+                for rel in completed.stdout.split(b"\0")
+                if rel
+            ]
+            return sorted(path for path in paths if path.is_file())
+    except OSError:
+        pass
+    return sorted(
+        path
+        for path in root.rglob(f"*{suffix}")
+        if path.is_file() and not (set(path.relative_to(root).parts) & IGNORED_DIRS)
+    )
+
+
+def _check_circular_imports(package_dir: Path) -> list[str]:
+    """Detect top-level import cycles among ``agentflow`` modules using stdlib AST."""
+    graph: dict[str, set[str]] = {}
+    for py_file in sorted(package_dir.rglob("*.py")):
+        rel = py_file.relative_to(package_dir.parent).with_suffix("")
+        parts = rel.parts[:-1] if rel.name == "__init__" else rel.parts
+        module = ".".join(parts)
+        deps: set[str] = set()
+        try:
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        except (OSError, SyntaxError) as exc:
+            return [f"{py_file.relative_to(ROOT)}: {exc}"]
+        # Inspect top-level statements only (function-local imports break cycles intentionally).
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "agentflow" or alias.name.startswith("agentflow."):
+                        deps.add(alias.name)
+            elif isinstance(node, ast.ImportFrom):
+                if node.level == 0 and node.module and (
+                    node.module == "agentflow" or node.module.startswith("agentflow.")
+                ):
+                    if node.module == "agentflow":
+                        for alias in node.names:
+                            deps.add(f"agentflow.{alias.name}")
+                    else:
+                        deps.add(node.module)
+                elif node.level > 0:
+                    base_parts = parts[: len(parts) - (node.level - (1 if rel.name == "__init__" else 0))]
+                    if node.module:
+                        deps.add(".".join((*base_parts, node.module)))
+                    else:
+                        for alias in node.names:
+                            deps.add(".".join((*base_parts, alias.name)))
+        graph[module] = deps
+
+    state: dict[str, int] = {}  # 0=unvisited, 1=visiting, 2=done
+    cycles: list[str] = []
+
+    def dfs(node: str, stack: list[str]) -> None:
+        state[node] = 1
+        stack.append(node)
+        for neighbor in sorted(graph.get(node, ())):
+            if neighbor not in graph:
+                continue
+            status = state.get(neighbor, 0)
+            if status == 1:
+                idx = stack.index(neighbor)
+                cycles.append(" -> ".join((*stack[idx:], neighbor)))
+            elif status == 0:
+                dfs(neighbor, stack)
+        stack.pop()
+        state[node] = 2
+
+    for mod in sorted(graph):
+        if state.get(mod, 0) == 0:
+            dfs(mod, [])
+    return [f"circular import: {cycle}" for cycle in cycles]
+
+
 def main() -> int:
     errors: list[str] = []
     errors.extend(check_resources(ROOT))
+    errors.extend(_check_circular_imports(ROOT / "src/agentflow"))
 
     packaged_skills = ROOT / "src/agentflow/resources/skills"
     for name in ADAPTED_SKILLS:
@@ -67,7 +151,7 @@ def main() -> int:
                     f"{', '.join(repr(marker) for marker in missing)}"
                 )
 
-    for path in sorted(ROOT.rglob("*.json")):
+    for path in _tracked_files(ROOT, ".json"):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError) as exc:
@@ -92,14 +176,14 @@ def main() -> int:
 
     for path in sorted((ROOT / ".codex/agents").glob("*.toml")):
         try:
-            tomllib.loads(path.read_text(encoding="utf-8"))
-        except (tomllib.TOMLDecodeError, OSError) as exc:
+            _fs.load_toml(path)
+        except (ValueError, OSError) as exc:
             errors.append(f"{path.relative_to(ROOT)}: {exc}")
 
     for path in sorted((ROOT / "templates/beads/formulas").glob("*.toml")):
         try:
-            formula = tomllib.loads(path.read_text(encoding="utf-8"))
-        except (tomllib.TOMLDecodeError, OSError) as exc:
+            formula = _fs.load_toml(path)
+        except (ValueError, OSError) as exc:
             errors.append(f"{path.relative_to(ROOT)}: {exc}")
             continue
         if not formula.get("formula") or not formula.get("steps"):
@@ -151,7 +235,7 @@ def main() -> int:
         if not text.startswith("---\n") or "\nname:" not in text or "\ndescription:" not in text:
             errors.append(f"{skill.relative_to(ROOT)}: invalid SKILL.md frontmatter")
 
-    for text_file in ROOT.rglob("*.md"):
+    for text_file in _tracked_files(ROOT, ".md"):
         if "TODO" in text_file.read_text(encoding="utf-8"):
             errors.append(f"{text_file.relative_to(ROOT)}: unresolved TODO")
 

@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 import uuid
@@ -152,9 +153,9 @@ def check(*, name="unit", conclusion="SUCCESS", required=True, check_id="run-1")
 
 class CICompletionTests(unittest.TestCase):
     def setUp(self):
-        self.directory = ROOT / ".agentflow" / ("ci-fixture-" + uuid.uuid4().hex)
-        self.directory.mkdir(parents=True)
-        self.addCleanup(shutil.rmtree, self.directory)
+        self._tempdir = tempfile.TemporaryDirectory(prefix="agentflow-ci-fixture-")
+        self.addCleanup(self._tempdir.cleanup)
+        self.directory = Path(self._tempdir.name)
         self.state_path = self.directory / "state.json"
         self.state = {
             "calls": [], "head": HEAD, "nodes": [check()],
