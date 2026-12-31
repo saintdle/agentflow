@@ -57,15 +57,18 @@ def _beads_status(root: Path) -> dict[str, Any]:
     if not bd_bin:
         return {"available": False, "initialized": False}
     try:
-        where = beads.where(cwd=root)
-        return {
-            "available": True,
-            "initialized": True,
-            "location": where.get("path") or where.get("beads_dir") or "",
-            "prefix": where.get("prefix") or "",
-        }
+        where = beads.workspace(root)
     except Exception:
         return {"available": True, "initialized": False}
+    if not where:
+        return {"available": True, "initialized": False}
+    return {
+        "available": True,
+        "initialized": True,
+        "location": str(where.get("path") or where.get("beads_dir") or ""),
+        "prefix": str(where.get("prefix") or ""),
+        "mode": beads.workspace_mode(where),
+    }
 
 
 def _config_status(root: Path) -> dict[str, Any]:
@@ -171,8 +174,11 @@ def render_status(report: dict[str, Any]) -> str:
     elif not bd.get("initialized"):
         lines.append("Beads:        bd installed (workspace not initialized)")
     else:
-        prefix = f" prefix={bd['prefix']}" if bd.get("prefix") else ""
-        lines.append(f"Beads:        initialized{prefix}")
+        details = [
+            f"{k}={bd[k]}" for k in ("mode", "prefix") if bd.get(k) and bd[k] != "unknown"
+        ]
+        suffix = f" ({', '.join(details)})" if details else ""
+        lines.append(f"Beads:        initialized{suffix}")
     if ctrl["count"]:
         summary = ", ".join(
             f"{c['controller']}={c['status']}" for c in ctrl["controllers"]
@@ -192,7 +198,8 @@ def render_status(report: dict[str, Any]) -> str:
 
 
 def status_command(args: argparse.Namespace) -> int:
-    report = collect_status(Path(args.root))
+    target = args.path or args.root or "."
+    report = collect_status(Path(target))
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
@@ -204,6 +211,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     parser = subparsers.add_parser(
         "status", help="Show a read-only overview of workspace config, Git, Beads, and readiness"
     )
-    parser.add_argument("--root", default=".", help="Workspace directory (default: current directory)")
+    parser.add_argument("path", nargs="?", default=None, help="Workspace directory (default: current directory)")
+    parser.add_argument("--root", "--cwd", dest="root", default=None, help="Workspace directory (default: current directory)")
     parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON")
     parser.set_defaults(func=status_command)

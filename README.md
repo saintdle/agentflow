@@ -20,7 +20,7 @@ unrelated projects.
 > permissions, diffs, and backups as though untrusted automation may fail.
 
 > [!IMPORTANT]
-> Agentflow `0.0.13` is a public preview. Its commands, configuration schema,
+> Agentflow `0.0.14` is a public preview. Its commands, configuration schema,
 > and compatibility guarantees may change before `1.0`.
 
 ## What it provides
@@ -127,9 +127,9 @@ The cleanest installation uses an isolated Python tool environment:
 
 ```sh
 uv tool install --managed-python --python 3.11 \
-  "git+https://github.com/saintdle/agentflow.git@v0.0.13"
+  "git+https://github.com/saintdle/agentflow.git@v0.0.14"
 # or
-pipx install "git+https://github.com/saintdle/agentflow.git@v0.0.13"
+pipx install "git+https://github.com/saintdle/agentflow.git@v0.0.14"
 ```
 
 The source repository is public, so direct GitHub installs do not require an
@@ -137,7 +137,7 @@ authenticated checkout. If your network blocks GitHub, install from a downloaded
 release wheel:
 
 ```sh
-pipx install ./saintdle_agentflow-0.0.13-py3-none-any.whl
+pipx install ./saintdle_agentflow-0.0.14-py3-none-any.whl
 ```
 
 Verify the installation and prerequisites without exposing credentials:
@@ -297,7 +297,7 @@ use a dedicated container or VM when executing untrusted code.
 
 ## Project status and releases
 
-`0.0.13` is intended for development/testing and feedback. Pull requests run validation
+`0.0.14` is intended for development/testing and feedback. Pull requests run validation
 and package-build checks. Merges to `main` build the CLI distribution artifacts;
 tagged releases are the versioned distribution boundary. See
 [the changelog](CHANGELOG.md) and [release process](CONTRIBUTING.md#releases).
